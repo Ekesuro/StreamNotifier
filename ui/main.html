@@ -284,6 +284,26 @@
     <label class="check"><input type="checkbox" id="startup"> Start with Windows (opens quietly in the tray)</label>
 
     <hr class="divider">
+    <label class="field">Alerts during games</label>
+    <p class="hint" style="margin-bottom:8px">Windows turns on Do Not Disturb while you play or use an app in full screen.</p>
+    <label class="field">Alert style</label>
+    <div class="seg" id="alertStyleSeg">
+      <button data-v="standard">Standard</button>
+      <button data-v="important">Important</button>
+    </div>
+    <ul class="hint" style="margin:8px 0; padding-left:18px">
+      <li><b>Standard</b> (recommended): the full alert with streamer and title. During Do Not Disturb it pops up only if
+        Stream Notifier is on Windows' priority list: <b>Set priority notifications</b> &rsaquo; <b>Add apps</b> &rsaquo; <b>Stream Notifier</b>.</li>
+      <li><b>Important</b>: always breaks through Do Not Disturb, without the priority list. Over full-screen apps and games Windows
+        hides the content and shows only "New important notification" until you click <b>View notification</b>. That is a Windows 11 privacy rule and can't be changed.</li>
+    </ul>
+    <div class="row" style="gap:8px; flex-wrap:wrap">
+      <button class="btn" id="openNotifSettings">Open Windows notification settings</button>
+      <button class="btn" id="testAlert" title="Uses the style selected above. Gives you time to switch to a game first">Send test alert in 10 s</button>
+    </div>
+    <div class="error" id="notifBlocked" style="min-height:0"></div>
+
+    <hr class="divider">
     <label class="field">Accounts</label>
     <div class="keys">
       <div class="keys-head"><span class="plat twitch">Twitch</span></div>
@@ -863,6 +883,8 @@ window.openSettings = async (firstRun) => {
   if (![...iv.options].some(o => o.value == s.interval)) iv.add(new Option(`${s.interval} seconds`, s.interval));
   iv.value = String(s.interval);
   $("#startup").checked = s.startup;
+  $("#notifBlocked").textContent = s.notifications_blocked || "";
+  seg($("#alertStyleSeg"), s.alert_style || "standard");
   $("#twitchId").value = s.twitch.client_id; $("#twitchSecret").value = s.twitch.client_secret;
   $("#kickId").value = s.kick.client_id; $("#kickSecret").value = s.kick.client_secret;
   $("#settingsError").textContent = "";
@@ -914,10 +936,12 @@ $("#themeSeg").addEventListener("click", () => applyTheme(segValue($("#themeSeg"
 document.querySelectorAll("#settingsModal [data-close]").forEach(b => b.addEventListener("click", () => {
   if (themeBeforeSettings) applyTheme(themeBeforeSettings);
 }));
+$("#openNotifSettings").onclick = () => api().open_notification_settings();
+$("#testAlert").onclick = () => { api().send_test_alert(10, segValue($("#alertStyleSeg"))); toast("Test alert in 10 seconds"); };
 document.querySelectorAll("[data-dev]").forEach(a => a.onclick = () => api().open_dev_console(a.dataset.dev));
 $("#settingsSave").onclick = async () => {
   const r = await api().save_settings({
-    theme: segValue($("#themeSeg")), interval: Number($("#interval").value), startup: $("#startup").checked,
+    theme: segValue($("#themeSeg")), alert_style: segValue($("#alertStyleSeg")), interval: Number($("#interval").value), startup: $("#startup").checked,
     twitch: { client_id: $("#twitchId").value, client_secret: $("#twitchSecret").value },
     kick: { client_id: $("#kickId").value, client_secret: $("#kickSecret").value },
   });

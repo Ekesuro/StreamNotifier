@@ -1,6 +1,6 @@
 """Stream Notifier - tray app that tells you when Twitch / Kick streamers go live.
 
-UI: pywebview (Edge WebView2) pages in ./ui, tray icon via pystray, toasts via winotify.
+UI: pywebview (Edge WebView2) pages in ./ui, tray icon via pystray, toasts via WinRT (win_notify.py).
 Twitch: the user signs in with their Twitch account (no API keys needed); EventSub WebSockets give instant
 "went live" alerts, Helix polling supplies viewers/previews. The user's own Twitch app keys still work as a fallback.
 Kick: official public API with the user's own app keys (entered in Settings).
@@ -15,7 +15,6 @@ import json
 import os
 import random
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -30,9 +29,9 @@ import pystray
 import websocket
 import webview
 from PIL import Image, ImageDraw
-from winotify import Notification, audio
 
 import kick_import
+import win_notify
 
 APP = "Stream Notifier"
 FLYOUT_TITLE = "Stream Notifier - Quick view"
@@ -43,9 +42,11 @@ DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "Str
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 ICON_PNG = os.path.join(DATA_DIR, "icon.png")
 ICON_ICO = os.path.join(DATA_DIR, "icon.ico")
-STARTUP_LNK = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup",
-                           "Stream Notifier.lnk")
+START_MENU_DIR = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs")
+STARTUP_LNK = os.path.join(START_MENU_DIR, "Startup", "Stream Notifier.lnk")
+START_MENU_LNK = os.path.join(START_MENU_DIR, "Stream Notifier.lnk")  # makes Windows list the app (priority list)
 UA = "StreamNotifier/2.0 (personal desktop app)"
+ALERT_STYLES = ("standard", "important")
 PLATFORM_LABEL = {"twitch": "Twitch", "kick": "Kick"}
 DEV_LINKS = {"twitch": "https://dev.twitch.tv/console/apps", "kick": "https://kick.com/settings/developer"}
 TWITCH_ID = "https://id.twitch.tv/oauth2"
@@ -92,6 +93,9 @@ def load_config():
         "kick": {"client_id": "", "client_secret": ""},
         "interval": 60,
         "theme": "system",
+        # "standard": normal toasts (full content; shown during Do Not Disturb only for priority-list apps)
+        # "important": urgent toasts, always break through, but full screen shows only "View notification"
+        "alert_style": "standard",
         "flyout": {"pos": None, "pinned": False},  # quick view: saved top-left [x, y] in screen pixels
         "streamers": [],  # new users start empty and add their own
     }
@@ -773,24 +777,43 @@ def startup_enabled():
     return os.path.exists(STARTUP_LNK)
 
 
+def launch_command(hidden):
+    """(target, arguments) that start this app: the .exe, or pythonw + this script when run from source."""
+    extra = "--hidden" if hidden else ""
+    if FROZEN:
+        return sys.executable, extra
+    target = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if not os.path.exists(target):
+        target = sys.executable
+    return target, f'"{os.path.abspath(__file__)}" {extra}'.strip()
+
+
+def write_app_shortcut(path, hidden):
+    target, args = launch_command(hidden)
+    win_notify.write_shortcut(path, target, args, workdir=HERE, icon=ICON_ICO, description=APP)
+
+
 def set_startup(enable):
     if not enable:
         if os.path.exists(STARTUP_LNK):
             os.remove(STARTUP_LNK)
         return
-    esc = lambda s: s.replace("'", "''")
-    if FROZEN:
-        target, args = sys.executable, "--hidden"
-    else:
-        target = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-        if not os.path.exists(target):
-            target = sys.executable
-        args = f'"{esc(os.path.abspath(__file__))}" --hidden'
-    ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{esc(STARTUP_LNK)}');"
-          f"$s.TargetPath='{esc(target)}';$s.Arguments='{args}';"
-          f"$s.WorkingDirectory='{esc(HERE)}';$s.IconLocation='{esc(ICON_ICO)}';$s.Save()")
-    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                   check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    write_app_shortcut(STARTUP_LNK, hidden=True)
+
+
+def sync_shortcuts():
+    """Start menu shortcut (always) and startup shortcut (if enabled) must start this exe and carry our
+    AppUserModelID, or Windows won't offer the app on its priority notifications list."""
+    for path, hidden, wanted in ((START_MENU_LNK, False, True), (STARTUP_LNK, True, startup_enabled())):
+        if not wanted:
+            continue
+        target, args = launch_command(hidden)
+        try:
+            if win_notify.shortcut_needs_update(win_notify.read_shortcut(path), target, args):
+                write_app_shortcut(path, hidden)
+                log(f"app: shortcut updated: {os.path.basename(os.path.dirname(path))}\\{os.path.basename(path)}")
+        except Exception as e:
+            log(f"app: could not write shortcut {path}: {e!r}")
 
 
 def parse_streamer(text, default_platform):
@@ -834,6 +857,12 @@ class JsApi:
     def open_dev_console(self, platform):
         if platform in DEV_LINKS:
             webbrowser.open(DEV_LINKS[platform])
+
+    def open_notification_settings(self):
+        self._app.open_notification_settings()
+
+    def send_test_alert(self, delay=10, style=None):
+        self._app.send_test_alert(delay, style)
 
     def refresh(self):
         self._app.wake.set()
@@ -907,6 +936,11 @@ class App:
         os.makedirs(DATA_DIR, exist_ok=True)
         make_icon(size=128).save(ICON_PNG)
         make_icon(size=256).save(ICON_ICO, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])
+        try:
+            win_notify.register_app_id(APP, ICON_PNG)
+        except OSError as e:
+            log(f"app: could not register app ID: {e!r}")
+        threading.Thread(target=sync_shortcuts, daemon=True).start()
         self.cfg = load_config()
         save_config(self.cfg)
         log(f"app: started (pid {os.getpid()}, {'exe' if FROZEN else 'source'}), "
@@ -1207,7 +1241,8 @@ class App:
         with self.lock:
             return {"twitch": dict(self.cfg["twitch"]), "kick": dict(self.cfg["kick"]), "twitch_auth": twitch,
                     "interval": self.cfg["interval"], "theme": self.cfg.get("theme", "system"),
-                    "startup": startup_enabled()}
+                    "alert_style": self.alert_style(),
+                    "startup": startup_enabled(), "notifications_blocked": win_notify.notifications_blocked()}
 
     def save_settings(self, s):
         with self.lock:
@@ -1220,6 +1255,8 @@ class App:
                 self.cfg["interval"] = 60
             if s.get("theme") in ("system", "light", "dark"):
                 self.cfg["theme"] = s["theme"]
+            if s.get("alert_style") in ALERT_STYLES:
+                self.cfg["alert_style"] = s["alert_style"]
             save_config(self.cfg)
         error = None
         try:
@@ -1367,34 +1404,74 @@ class App:
         url = stream_url(plat, name)
         title = f"{st.get('display', name)} is live on {PLATFORM_LABEL[plat]}"
         msg = st.get("title", "").strip() or "Stream started"
-        if st.get("game"):
-            msg += f"\n{st['game']}"
-
-        def show():
-            try:
-                n = Notification(app_id=APP, title=title[:100], msg=msg[:250], icon=ICON_PNG, launch=url)
-                n.set_audio(audio.Default, loop=False)
-                n.add_actions(label="Watch", launch=url)
-                n.show()
-            except Exception:
-                pass
-        threading.Thread(target=show, daemon=True).start()
+        self.toast(title, [msg, st.get("game")], launch=url, actions=[("Watch", url)], tag=f"{plat}-{name}")
 
     def notify_already_live(self, entries):
         """One toast for streamers that were already live when first checked, instead of one each."""
         names = [st.get("display") or name for (_, name), st in entries]
         shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
-        title = f"{len(names)} streamers are live"
         log(f"app: {len(names)} streamers already live at first check, one summary alert")
+        self.toast(f"{len(names)} streamers are live", [shown], tag="already-live")
+
+    def alert_style(self):
+        style = self.cfg.get("alert_style")
+        return style if style in ALERT_STYLES else "standard"
+
+    def send_test_alert(self, delay=10, style=None):
+        """Test toast after `delay` s, so the user can switch to a game first. `style` lets Settings test
+        a style before saving it; None uses the saved one."""
+        style = style if style in ALERT_STYLES else self.alert_style()
+
+        def later():
+            time.sleep(max(0, min(int(delay), 60)))
+            log(f"app: sending test alert ({style})")
+            self.toast(f"Test alert ({style.capitalize()} style)",
+                       ["This is how a \"went live\" alert looks.", "Streamer name and stream title appear here."],
+                       tag="test", background=False, style=style)
+        threading.Thread(target=later, daemon=True).start()
+
+    def toast(self, title, lines, launch=None, actions=(), tag=None, background=True, style=None):
+        """Show a Windows toast under our app ID. "important" style marks it urgent (always breaks through
+        Do Not Disturb; Windows hides the content over full-screen apps until clicked). Falls back to a
+        normal toast, then to winotify."""
+        lines = [str(l)[:250] for l in lines if l]
+        important = (style or self.alert_style()) == "important"
+
+        def build(urgent):
+            return win_notify.toast_xml(title[:100], lines, launch=launch, actions=actions, icon=ICON_PNG,
+                                        urgent=urgent)
+
+        def dropped(code):  # Windows accepted the urgent toast but failed to show it: send a plain one
+            log(f"app: urgent toast dropped by Windows ({code}), sending a normal one")
+            try:
+                win_notify.show_toast(build(False), tag)
+            except Exception as e:
+                log(f"app: normal toast failed: {e!r}")
 
         def show():
-            try:
-                n = Notification(app_id=APP, title=title[:100], msg=shown[:250], icon=ICON_PNG)
+            for urgent in ((True, False) if important else (False,)):
+                try:
+                    win_notify.show_toast(build(urgent), tag, on_failed=dropped if urgent else None)
+                    return
+                except Exception as e:
+                    log(f"app: {'urgent' if urgent else 'normal'} toast failed: {e!r}")
+            try:  # last resort: the old PowerShell-based toasts
+                from winotify import Notification, audio
+                n = Notification(app_id=win_notify.APP_ID, title=title[:100], msg="\n".join(lines)[:250],
+                                 icon=ICON_PNG, launch=launch or "")
                 n.set_audio(audio.Default, loop=False)
+                for label, url in actions:
+                    n.add_actions(label=label, launch=url)
                 n.show()
-            except Exception:
-                pass
-        threading.Thread(target=show, daemon=True).start()
+            except Exception as e:
+                log(f"app: fallback toast failed: {e!r}")
+        if background:
+            threading.Thread(target=show, daemon=True).start()
+        else:
+            show()
+
+    def open_notification_settings(self):
+        os.startfile("ms-settings:notifications")
 
     # ----- tray
     def update_tray(self):
@@ -1414,6 +1491,7 @@ class App:
             pystray.MenuItem("Open Stream Notifier", lambda: self.show_main()),
             pystray.MenuItem("Refresh now", lambda: self.wake.set()),
             pystray.MenuItem("Reset quick view position", lambda: self.reset_flyout_position()),
+            pystray.MenuItem("Send test alert in 10 s", lambda: self.send_test_alert(10)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit", lambda: self.quit()),
         ))
@@ -1591,5 +1669,9 @@ def already_running():
 
 
 if __name__ == "__main__":
+    try:
+        win_notify.set_process_app_id()  # before any window: taskbar, shortcuts and toasts share one identity
+    except Exception:
+        pass
     if not already_running():
         App(start_hidden="--hidden" in sys.argv).run()
