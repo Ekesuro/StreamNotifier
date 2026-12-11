@@ -38,6 +38,13 @@ With keys, alerts come from regular checks (every minute by default) instead of 
 2. Name: letters and numbers only. Redirect URL: `http://localhost`. No extra scopes needed.
 3. Copy the **Client ID** and **Client Secret**.
 
+**Import follows.** *Add streamer → import the channels you follow* picks streamers from your follow list:
+- **Twitch:** read straight from your account (asks once for read-only permission).
+- **Kick:** Kick doesn't let apps read follows, so take a screenshot of your Following list on kick.com
+  (Win+Shift+S, then Ctrl+V in the import window) or type the names. The text is read by Windows' built-in
+  text recognition, on your PC; the picture is never saved or sent anywhere. Every name is checked on Kick
+  before you add it, so this needs your Kick keys.
+
 Your sign-in, keys and streamer list are stored locally in `%APPDATA%\StreamNotifier\config.json`.
 If something goes wrong, `%APPDATA%\StreamNotifier\log.txt` records sign-in and instant-alert events (never tokens).
 

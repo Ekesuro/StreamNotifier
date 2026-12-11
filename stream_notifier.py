@@ -7,8 +7,10 @@ Kick: official public API with the user's own app keys (entered in Settings).
 Settings and the streamer list are stored in %APPDATA%\\StreamNotifier\\config.json.
 """
 
+import base64
 import ctypes
 import ctypes.wintypes as wt
+import io
 import json
 import os
 import random
@@ -29,6 +31,8 @@ import websocket
 import webview
 from PIL import Image, ImageDraw
 from winotify import Notification, audio
+
+import kick_import
 
 APP = "Stream Notifier"
 FLYOUT_TITLE = "Stream Notifier - Quick view"
@@ -582,19 +586,55 @@ class KickApi(OAuthApi):
     def __init__(self):
         super().__init__()
         self._avatars = {}  # broadcaster_user_id -> picture url ("" = unavailable)
+        self._names = {}    # broadcaster_user_id -> username as Kick shows it
 
     def _load_avatars(self, creds, ids):
         missing = [i for i in ids if i not in self._avatars]
         if not missing:
             return
         try:
-            q = "&".join(f"id={i}" for i in missing)
-            for u in self.get(creds, "https://api.kick.com/public/v1/users?" + q).get("data") or []:
-                self._avatars[u.get("user_id")] = u.get("profile_picture") or ""
+            for j in range(0, len(missing), 50):
+                q = "&".join(f"id={i}" for i in missing[j:j + 50])
+                for u in self.get(creds, "https://api.kick.com/public/v1/users?" + q).get("data") or []:
+                    self._avatars[u.get("user_id")] = u.get("profile_picture") or ""
+                    if u.get("name"):
+                        self._names[u.get("user_id")] = u["name"]
         except Exception:
             pass
         for i in missing:
             self._avatars.setdefault(i, "")
+
+    def _channels(self, creds, slugs):
+        q = "&".join("slug=" + urllib.parse.quote(n) for n in slugs)
+        try:
+            return self.get(creds, "https://api.kick.com/public/v1/channels?" + q).get("data") or []
+        except urllib.error.HTTPError as e:
+            if e.code != 400 or len(slugs) == 1:
+                raise
+        # one odd slug can make Kick reject the whole request: ask one by one, skipping the rejected ones
+        out = []
+        for n in slugs:
+            try:
+                out += self._channels(creds, [n])
+            except urllib.error.HTTPError as e:
+                if e.code != 400:
+                    raise
+        return out
+
+    def lookup(self, creds, slugs):
+        """Which of these slugs are real Kick channels: {slug: {"login", "display", "avatar"}}."""
+        slugs = list(dict.fromkeys(s.lower() for s in slugs if s))
+        out = {}
+        for i in range(0, len(slugs), 50):
+            data = self._channels(creds, slugs[i:i + 50])
+            self._load_avatars(creds, [c.get("broadcaster_user_id") for c in data if c.get("broadcaster_user_id")])
+            for c in data:
+                slug = (c.get("slug") or "").lower()
+                if slug:
+                    uid = c.get("broadcaster_user_id")
+                    out[slug] = {"login": slug, "display": self._names.get(uid) or c.get("slug"),
+                                 "avatar": self._avatars.get(uid, "")}
+        return out
 
     def check(self, creds, names):
         out = {}
@@ -815,6 +855,12 @@ class JsApi:
     def add_streamers(self, platform, names):
         return self._app.add_streamers(platform, names)
 
+    def kick_read_screenshot(self, data_url):
+        return self._app.kick_read_screenshot(data_url)
+
+    def kick_check_names(self, text):
+        return self._app.kick_check_names(text)
+
     def twitch_cancel_signin(self):
         self._app.twitch_auth.cancel_signin()
         self._app.push_state()
@@ -988,7 +1034,7 @@ class App:
             return {"streamers": items, "theme": self.cfg.get("theme", "system"),
                     "last_check": self.last_check, "has_keys": self.has_any_keys(),
                     "flyout_pinned": bool(self.cfg["flyout"].get("pinned")), "clock24": self.clock24,
-                    "twitch_auth": twitch}
+                    "twitch_auth": twitch, "kick_ready": self.kick_ready()}
 
     def push_state(self):
         payload = json.dumps(self.state())
@@ -1065,6 +1111,71 @@ class App:
         for c in channels:
             c["added"] = c["login"] in have
         return {"ok": True, "login": auth.login.get("login", ""), "channels": channels}
+
+    # ----- import Kick follows (Kick has no follows API: names come from a screenshot or are typed)
+    def kick_read_screenshot(self, data_url):
+        if not self.kick_ready():
+            return {"ok": False, "need_keys": True}
+        try:
+            img = Image.open(io.BytesIO(base64.b64decode(str(data_url).split(",", 1)[-1])))
+            img.load()
+        except Exception:
+            return {"ok": False, "error": "That file isn't a picture Stream Notifier can read (use PNG or JPG)."}
+        try:
+            lines = kick_import.ocr_lines(img)
+        except kick_import.OcrUnavailable as e:
+            log(f"kick import: OCR unavailable ({e})")
+            return {"ok": False, "error": str(e), "no_ocr": True}
+        except Exception as e:
+            log(f"kick import: OCR failed ({type(e).__name__}: {e})")
+            return {"ok": False, "error": "Couldn't read text from that picture. Try again or type the names instead."}
+        names = kick_import.extract_names(lines)
+        log(f"kick import: screenshot {img.width}x{img.height}, {len(lines)} text lines, {len(names)} possible names")
+        if not names:
+            return {"ok": True, "channels": [], "unmatched": [], "read": 0}
+        r = self.kick_match(names, fix_ocr=True)
+        r["read"] = len(names)
+        return r
+
+    def kick_check_names(self, text):
+        names = kick_import.parse_typed_names(text)
+        if not names:
+            return {"ok": False, "error": "Type at least one Kick channel name or kick.com link."}
+        return self.kick_match(names, fix_ocr=False)
+
+    def kick_match(self, names, fix_ocr):
+        """Check names against Kick. A name OCR may have misread (l/I/1, O/0 ...) is retried with those
+        letters swapped; such matches come back with corrected=True so the UI doesn't tick them by itself."""
+        if not self.kick_ready():
+            return {"ok": False, "need_keys": True}
+        creds = dict(self.cfg["kick"])
+        tries = {n: kick_import.slug_variants(n) for n in names}
+        fixes = {}
+        try:
+            found = self.kick.lookup(creds, [v for vs in tries.values() for v in vs])
+            if fix_ocr:
+                fixes = {n: kick_import.ocr_fix_variants(n) for n in names
+                         if not any(v in found for v in tries[n])}
+                if fixes:
+                    found.update(self.kick.lookup(creds, [v for vs in fixes.values() for v in vs]))
+        except Exception as e:
+            return {"ok": False, "error": f"Could not check the names on Kick ({describe_error(e)})."}
+        with self.lock:
+            have = {s["name"] for s in self.cfg["streamers"] if s["platform"] == "kick"}
+        channels, unmatched, seen = [], [], set()
+        for n in names:
+            hit = next((found[v] for v in tries[n] if v in found), None)
+            corrected = False
+            if not hit:
+                hit = next((found[v] for v in fixes.get(n, []) if v in found), None)
+                corrected = bool(hit)
+            if not hit:
+                unmatched.append(n)
+            elif hit["login"] not in seen:
+                seen.add(hit["login"])
+                channels.append({**hit, "added": hit["login"] in have, "read_as": n, "corrected": corrected})
+        log(f"kick import: {len(names)} names checked, {len(channels)} found, {len(unmatched)} not found")
+        return {"ok": True, "channels": channels, "unmatched": unmatched}
 
     def remove_streamer(self, platform, name):
         with self.lock:

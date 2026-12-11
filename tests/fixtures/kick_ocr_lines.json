@@ -1,0 +1,611 @@
+{
+ "_note": "Text lines (with pixel boxes) read from three real kick.com screenshots of a Following list. Produced with an offline OCR engine in the cloud, as a stand-in for Windows OCR, which returns the same shape of data.",
+ "kick_sidebar_collapsed": [
+  {
+   "text": "Following",
+   "x": 13,
+   "y": 14,
+   "w": 75,
+   "h": 18
+  },
+  {
+   "text": "GodwinCz",
+   "x": 55,
+   "y": 53,
+   "w": 71,
+   "h": 13
+  },
+  {
+   "text": "106",
+   "x": 209,
+   "y": 54,
+   "w": 27,
+   "h": 15
+  },
+  {
+   "text": "Just Chatting",
+   "x": 54,
+   "y": 72,
+   "w": 88,
+   "h": 17
+  },
+  {
+   "text": "nezbedaaa",
+   "x": 54,
+   "y": 105,
+   "w": 75,
+   "h": 12
+  },
+  {
+   "text": "29",
+   "x": 215,
+   "y": 106,
+   "w": 21,
+   "h": 14
+  },
+  {
+   "text": "Dispatch",
+   "x": 53,
+   "y": 125,
+   "w": 60,
+   "h": 15
+  },
+  {
+   "text": "Lada2Much",
+   "x": 54,
+   "y": 169,
+   "w": 80,
+   "h": 13
+  },
+  {
+   "text": "BarBee_02",
+   "x": 54,
+   "y": 220,
+   "w": 74,
+   "h": 14
+  },
+  {
+   "text": "SnugglyVR",
+   "x": 53,
+   "y": 271,
+   "w": 78,
+   "h": 17
+  },
+  {
+   "text": "Show More",
+   "x": 14,
+   "y": 323,
+   "w": 77,
+   "h": 13
+  }
+ ],
+ "kick_sidebar_expanded": [
+  {
+   "text": "Following",
+   "x": 14,
+   "y": 12,
+   "w": 75,
+   "h": 20
+  },
+  {
+   "text": "GodwinCz",
+   "x": 55,
+   "y": 51,
+   "w": 73,
+   "h": 14
+  },
+  {
+   "text": "106",
+   "x": 210,
+   "y": 53,
+   "w": 26,
+   "h": 15
+  },
+  {
+   "text": "Just Chatting",
+   "x": 55,
+   "y": 71,
+   "w": 88,
+   "h": 17
+  },
+  {
+   "text": "nezbedaaa",
+   "x": 54,
+   "y": 104,
+   "w": 76,
+   "h": 12
+  },
+  {
+   "text": "29",
+   "x": 216,
+   "y": 105,
+   "w": 20,
+   "h": 14
+  },
+  {
+   "text": "Dispatch",
+   "x": 54,
+   "y": 123,
+   "w": 61,
+   "h": 18
+  },
+  {
+   "text": "L2M",
+   "x": 23,
+   "y": 168,
+   "w": 16,
+   "h": 14
+  },
+  {
+   "text": "Lada2Much",
+   "x": 55,
+   "y": 168,
+   "w": 81,
+   "h": 12
+  },
+  {
+   "text": "BarBee_02",
+   "x": 55,
+   "y": 219,
+   "w": 74,
+   "h": 14
+  },
+  {
+   "text": "SnugglyVR",
+   "x": 54,
+   "y": 271,
+   "w": 78,
+   "h": 15
+  },
+  {
+   "text": "WesperFey",
+   "x": 54,
+   "y": 322,
+   "w": 80,
+   "h": 17
+  },
+  {
+   "text": "ShowLess",
+   "x": 15,
+   "y": 373,
+   "w": 74,
+   "h": 14
+  },
+  {
+   "text": "Recommended",
+   "x": 16,
+   "y": 418,
+   "w": 116,
+   "h": 15
+  },
+  {
+   "text": "Sjilly_kkt",
+   "x": 56,
+   "y": 455,
+   "w": 61,
+   "h": 16
+  },
+  {
+   "text": "Just Chatting",
+   "x": 55,
+   "y": 475,
+   "w": 88,
+   "h": 17
+  },
+  {
+   "text": "nezbedaaa",
+   "x": 55,
+   "y": 507,
+   "w": 76,
+   "h": 11
+  },
+  {
+   "text": "28",
+   "x": 216,
+   "y": 508,
+   "w": 20,
+   "h": 10
+  }
+ ],
+ "kick_following_page": [
+  {
+   "text": "Q Search",
+   "x": 1110,
+   "y": 7,
+   "w": 82,
+   "h": 22
+  },
+  {
+   "text": "Home",
+   "x": 44,
+   "y": 63,
+   "w": 50,
+   "h": 18
+  },
+  {
+   "text": "Following",
+   "x": 375,
+   "y": 72,
+   "w": 117,
+   "h": 32
+  },
+  {
+   "text": "Browse",
+   "x": 44,
+   "y": 111,
+   "w": 63,
+   "h": 19
+  },
+  {
+   "text": "Live channels",
+   "x": 384,
+   "y": 130,
+   "w": 110,
+   "h": 17
+  },
+  {
+   "text": "Upcoming streams",
+   "x": 507,
+   "y": 131,
+   "w": 149,
+   "h": 17
+  },
+  {
+   "text": "Categories",
+   "x": 668,
+   "y": 132,
+   "w": 90,
+   "h": 17
+  },
+  {
+   "text": "Channels",
+   "x": 766,
+   "y": 129,
+   "w": 80,
+   "h": 22
+  },
+  {
+   "text": "Following",
+   "x": 42,
+   "y": 156,
+   "w": 81,
+   "h": 24
+  },
+  {
+   "text": "Live channels",
+   "x": 376,
+   "y": 193,
+   "w": 165,
+   "h": 26
+  },
+  {
+   "text": "Events",
+   "x": 44,
+   "y": 207,
+   "w": 56,
+   "h": 18
+  },
+  {
+   "text": "\u00b7106",
+   "x": 387,
+   "y": 245,
+   "w": 46,
+   "h": 18
+  },
+  {
+   "text": "\u00b729",
+   "x": 792,
+   "y": 246,
+   "w": 35,
+   "h": 18
+  },
+  {
+   "text": "Drops",
+   "x": 44,
+   "y": 256,
+   "w": 52,
+   "h": 17
+  },
+  {
+   "text": "Following",
+   "x": 5,
+   "y": 307,
+   "w": 80,
+   "h": 24
+  },
+  {
+   "text": "GodwinCZ",
+   "x": 48,
+   "y": 347,
+   "w": 74,
+   "h": 17
+  },
+  {
+   "text": "106",
+   "x": 195,
+   "y": 348,
+   "w": 36,
+   "h": 18
+  },
+  {
+   "text": "JustChatting",
+   "x": 47,
+   "y": 367,
+   "w": 92,
+   "h": 19
+  },
+  {
+   "text": "nezbedaaa",
+   "x": 45,
+   "y": 399,
+   "w": 81,
+   "h": 18
+  },
+  {
+   "text": "\u00b729",
+   "x": 196,
+   "y": 402,
+   "w": 34,
+   "h": 15
+  },
+  {
+   "text": "Dispatch",
+   "x": 47,
+   "y": 420,
+   "w": 62,
+   "h": 17
+  },
+  {
+   "text": "TOP don",
+   "x": 781,
+   "y": 447,
+   "w": 22,
+   "h": 10
+  },
+  {
+   "text": "Lada2Much",
+   "x": 47,
+   "y": 463,
+   "w": 85,
+   "h": 17
+  },
+  {
+   "text": "GodwincZ",
+   "x": 433,
+   "y": 466,
+   "w": 76,
+   "h": 19
+  },
+  {
+   "text": "nezbedaaa",
+   "x": 836,
+   "y": 468,
+   "w": 80,
+   "h": 17
+  },
+  {
+   "text": "!gift",
+   "x": 434,
+   "y": 487,
+   "w": 35,
+   "h": 22
+  },
+  {
+   "text": "18+ Vape REWE + CHILL NIGHT",
+   "x": 493,
+   "y": 490,
+   "w": 243,
+   "h": 16
+  },
+  {
+   "text": "DISPATCHIpokec",
+   "x": 836,
+   "y": 487,
+   "w": 144,
+   "h": 21
+  },
+  {
+   "text": "BarBee_02",
+   "x": 47,
+   "y": 514,
+   "w": 76,
+   "h": 17
+  },
+  {
+   "text": " Just Chatting",
+   "x": 439,
+   "y": 516,
+   "w": 96,
+   "h": 22
+  },
+  {
+   "text": "Czech",
+   "x": 550,
+   "y": 519,
+   "w": 47,
+   "h": 18
+  },
+  {
+   "text": " Dispatch",
+   "x": 842,
+   "y": 518,
+   "w": 66,
+   "h": 20
+  },
+  {
+   "text": "Czech",
+   "x": 924,
+   "y": 519,
+   "w": 46,
+   "h": 17
+  },
+  {
+   "text": "18+",
+   "x": 982,
+   "y": 516,
+   "w": 32,
+   "h": 21
+  },
+  {
+   "text": "SnugglyVR",
+   "x": 46,
+   "y": 565,
+   "w": 82,
+   "h": 19
+  },
+  {
+   "text": "Channels you might like",
+   "x": 378,
+   "y": 585,
+   "w": 280,
+   "h": 26
+  },
+  {
+   "text": "WesperFey",
+   "x": 44,
+   "y": 617,
+   "w": 85,
+   "h": 22
+  },
+  {
+   "text": "?29",
+   "x": 794,
+   "y": 640,
+   "w": 31,
+   "h": 14
+  },
+  {
+   "text": "\u00b7899",
+   "x": 1194,
+   "y": 639,
+   "w": 45,
+   "h": 16
+  },
+  {
+   "text": "Show Less",
+   "x": 7,
+   "y": 669,
+   "w": 77,
+   "h": 17
+  },
+  {
+   "text": "Recommended",
+   "x": 7,
+   "y": 715,
+   "w": 120,
+   "h": 16
+  },
+  {
+   "text": "Sjilly_kkt",
+   "x": 47,
+   "y": 750,
+   "w": 65,
+   "h": 20
+  },
+  {
+   "text": "Just Chatting",
+   "x": 45,
+   "y": 770,
+   "w": 94,
+   "h": 21
+  },
+  {
+   "text": "nezbedaaa",
+   "x": 48,
+   "y": 805,
+   "w": 77,
+   "h": 14
+  },
+  {
+   "text": "28",
+   "x": 202,
+   "y": 804,
+   "w": 30,
+   "h": 18
+  },
+  {
+   "text": "Dispatch",
+   "x": 48,
+   "y": 826,
+   "w": 60,
+   "h": 14
+  },
+  {
+   "text": "TOP dono dre",
+   "x": 781,
+   "y": 841,
+   "w": 38,
+   "h": 10
+  },
+  {
+   "text": "Slim",
+   "x": 47,
+   "y": 855,
+   "w": 33,
+   "h": 18
+  },
+  {
+   "text": "\u00b7852",
+   "x": 188,
+   "y": 857,
+   "w": 43,
+   "h": 18
+  },
+  {
+   "text": "sjilly_kkt",
+   "x": 435,
+   "y": 860,
+   "w": 62,
+   "h": 17
+  },
+  {
+   "text": "nezbedaaa",
+   "x": 835,
+   "y": 858,
+   "w": 81,
+   "h": 19
+  },
+  {
+   "text": "Slin",
+   "x": 1241,
+   "y": 860,
+   "w": 25,
+   "h": 16
+  },
+  {
+   "text": "Just Chatting",
+   "x": 45,
+   "y": 873,
+   "w": 94,
+   "h": 21
+  },
+  {
+   "text": "stav bezpravi (orlicke podhri) !kockosm.",
+   "x": 434,
+   "y": 879,
+   "w": 316,
+   "h": 17
+  },
+  {
+   "text": "DISPATCH",
+   "x": 836,
+   "y": 878,
+   "w": 86,
+   "h": 19
+  },
+  {
+   "text": "pokec",
+   "x": 928,
+   "y": 881,
+   "w": 50,
+   "h": 14
+  },
+  {
+   "text": "Ant",
+   "x": 1240,
+   "y": 879,
+   "w": 26,
+   "h": 18
+  }
+ ]
+}

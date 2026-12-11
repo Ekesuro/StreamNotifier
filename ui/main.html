@@ -161,6 +161,22 @@
   .imp-row.added { cursor: default; opacity: .55; }
   .imp-row .tag { font-size: 11.5px; color: var(--muted); }
   .imp-msg { padding: 18px 4px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+  .imp-plat { margin: 8px 0 12px; }
+  .drop {
+    border: 2px dashed var(--border); border-radius: 12px; padding: 22px 16px; text-align: center; color: var(--muted);
+    font-size: 13.5px; line-height: 1.55; cursor: pointer; outline: none;
+  }
+  .drop:hover, .drop:focus, .drop.over { border-color: var(--accent); color: var(--text); }
+  .drop b { color: var(--text); }
+  .kbd { display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px;
+         font-size: 12px; background: var(--surface-2); color: var(--text); }
+  .imp-where { font-size: 12.5px; color: var(--muted); margin: 10px 2px 0; line-height: 1.5; }
+  .imp-type { margin-top: 12px; font-size: 13px; }
+  textarea.input { height: 110px; padding: 8px 12px; resize: vertical; font: inherit; line-height: 1.45; }
+  .imp-sub { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 12px 2px 6px; }
+  .imp-miss { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  .imp-miss .input { height: 32px; flex: 1; }
+  .imp-more { display: flex; gap: 14px; margin-top: 10px; font-size: 12.5px; }
   .auth { margin-top: 10px; font-size: 13.5px; }
   .auth .row { flex-wrap: wrap; gap: 10px; }
   .auth .muted { color: var(--muted); font-size: 12.5px; margin-top: 6px; line-height: 1.45; }
@@ -205,7 +221,7 @@
   <div class="modal">
     <h2>Add streamer</h2>
     <p class="hint">Paste a channel link (twitch.tv/… or kick.com/…) or type a channel name.
-      Or <a class="link" id="openImport">import the channels you follow on Twitch</a>.</p>
+      Or <a class="link" id="openImport">import the channels you follow</a> on Twitch or Kick.</p>
     <input class="input" id="addInput" placeholder="https://www.twitch.tv/channelname" spellcheck="false" autocomplete="off">
     <div class="detected" id="addDetected"></div>
     <div id="addPlatformBox" hidden>
@@ -223,10 +239,14 @@
   </div>
 </div>
 
-<!-- Import from Twitch -->
+<!-- Import follows (Twitch: from the API; Kick: from a screenshot or typed names) -->
 <div class="overlay" id="importModal">
   <div class="modal">
-    <h2>Import from Twitch</h2>
+    <h2>Import follows</h2>
+    <div class="seg imp-plat" id="impPlatform">
+      <button data-v="twitch">Twitch</button>
+      <button data-v="kick">Kick</button>
+    </div>
     <p class="hint" id="importHint">Pick the channels you follow on Twitch.</p>
     <div id="importBody"></div>
     <div class="error" id="importError"></div>
@@ -398,7 +418,7 @@ function render() {
   if (!list.length) {
     html += `<div class="empty">${icon("users")}<h2>No streamers yet</h2><div>Add a Twitch or Kick channel to get notified when it goes live.</div>
              <div class="row" style="justify-content:center"><button class="btn primary" onclick="openAdd()">${icon("plus")}Add streamer</button>
-             <button class="btn" onclick="openImport()">Import from Twitch</button></div></div>`;
+             <button class="btn" onclick="openImport()">Import follows</button></div></div>`;
   } else {
     if (live.length) html += `<div class="section-title"><span class="dot live"></span>Live now · ${live.length}</div>
                               <div class="grid">${live.map(liveCard).join("")}</div>`;
@@ -419,9 +439,11 @@ window.onState = s => {
   render();
   renderTwitchAuth(s.twitch_auth);
   // import window waiting for the follows permission: continue once Twitch confirms
-  if (importOpen() && importMode === "permission") {
+  if (importOpen() && impPlatform === "twitch" && importMode === "permission") {
     if (s.twitch_auth?.can_read_follows) loadFollows(); else renderImport("permission");
   }
+  // import window waiting for Kick keys: continue once they're saved
+  if (importOpen() && impPlatform === "kick" && importMode === "kick-keys" && s.kick_ready) renderImport("kick-input");
   if (wasPending && s.twitch_auth?.mode === "user" && wasMode !== "user") {
     toast(`Signed in as ${s.twitch_auth.login}`);
     $("#twAdvanced").open = false;
@@ -537,24 +559,39 @@ async function doAdd() {
 $("#addConfirm").onclick = doAdd;
 $("#addInput").addEventListener("keydown", e => { if (e.key === "Enter") doAdd(); });
 
-// ---------- import from Twitch follows
-let importMode = null;   // "loading" | "permission" | "list" | "error"
-let imp = null;          // { channels, sel: Set of logins, q: filter text }
+// ---------- import follows: Twitch (API) or Kick (screenshot / typed names)
+let importMode = null;   // "loading" | "permission" | "list" | "error" | "kick-input" | "kick-keys"
+let imp = null;          // { platform, channels, sel: Set of logins, q: filter text, missing: [names Kick didn't find] }
+let impPlatform = "twitch";
 const importOpen = () => $("#importModal").classList.contains("open");
 
-window.openImport = async () => {
+window.openImport = async (platform) => {
   closeModals(); openModal("#importModal");
-  await loadFollows();
+  impPlatform = platform || (state.twitch_auth?.mode !== "user" && state.kick_ready ? "kick" : "twitch");
+  await switchImport(impPlatform);
 };
 $("#openImport").onclick = () => openImport();
+$("#impPlatform").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (b && b.dataset.v !== impPlatform) switchImport(b.dataset.v);
+});
+
+async function switchImport(platform) {
+  impPlatform = platform;
+  seg($("#impPlatform"), platform);
+  $("#importError").textContent = "";
+  imp = null;
+  if (platform === "twitch") await loadFollows(); else showKickInput();
+}
 
 async function loadFollows() {
   $("#importError").textContent = "";
   $("#importHint").textContent = "Pick the channels you follow on Twitch.";
   renderImport("loading");
   const r = await api().twitch_follows();
+  if (impPlatform !== "twitch") return;
   if (r.ok) {
-    imp = { channels: r.channels, sel: new Set(), q: "" };
+    imp = { platform: "twitch", channels: r.channels, sel: new Set(), q: "", missing: [] };
     $("#importHint").textContent = r.channels.length
       ? `${r.channels.length} channels ${r.login} follows. Tick the ones you want notifications for.`
       : `${r.login} doesn't follow any channels on Twitch yet.`;
@@ -573,6 +610,14 @@ function renderImport(mode) {
   btn.disabled = true; btn.textContent = "Add";
   if (mode === "loading") { body.innerHTML = `<div class="imp-msg">Loading your follows…</div>`; return; }
   if (mode === "error") { body.innerHTML = ""; return; }
+  if (mode === "kick-keys") {
+    body.innerHTML = `<div class="imp-msg">Kick has no way for apps to read who you follow, so Stream Notifier reads the names from a
+      screenshot and checks each one on Kick. Checking needs your <b>Kick API keys</b>.</div>
+      <button class="btn primary" id="impKeys">Open settings</button>`;
+    $("#impKeys").onclick = () => { closeModals(); openSettings(); };
+    return;
+  }
+  if (mode === "kick-input") { renderKickInput(); return; }
   if (mode === "permission") {
     const a = state.twitch_auth || {};
     if (a.pending) {
@@ -601,7 +646,10 @@ function renderImport(mode) {
   body.innerHTML = `<div class="imp-tools">
       <input class="input" id="impSearch" placeholder="Search" spellcheck="false" autocomplete="off">
       <a class="link" id="impAll">Select all</a><a class="link" id="impNone">None</a></div>
-    <div class="imp-list" id="impList"></div>`;
+    <div class="imp-list" id="impList"></div>
+    <div id="impMissing"></div>
+    ${imp.platform === "kick" ? `<div class="imp-more"><a class="link" id="impMoreShot">Add another screenshot</a>
+      <a class="link" id="impMoreType">Type more names</a></div>` : ""}`;
   $("#impSearch").oninput = e => { imp.q = e.target.value.trim().toLowerCase(); renderImportList(); };
   const visible = () => imp.channels.filter(c => !c.added && (!imp.q || c.login.includes(imp.q) || c.display.toLowerCase().includes(imp.q)));
   $("#impAll").onclick = () => { visible().forEach(c => imp.sel.add(c.login)); renderImportList(); };
@@ -613,7 +661,12 @@ function renderImport(mode) {
     imp.sel.has(l) ? imp.sel.delete(l) : imp.sel.add(l);
     renderImportList();
   };
+  if (imp.platform === "kick") {
+    $("#impMoreShot").onclick = () => renderImport("kick-input");
+    $("#impMoreType").onclick = () => { renderImport("kick-input"); showTypeBox(); };
+  }
   renderImportList();
+  renderMissing();
 }
 
 function renderImportList() {
@@ -623,16 +676,166 @@ function renderImportList() {
       <input type="checkbox" tabindex="-1" ${c.added || imp.sel.has(c.login) ? "checked" : ""} ${c.added ? "disabled" : ""}>
       ${c.avatar ? `<img src="${esc(c.avatar)}" alt="" loading="lazy">` : `<span class="ph">${esc(c.display[0] || "?")}</span>`}
       <span class="nm">${esc(c.display)}</span>
-      ${c.added ? `<span class="tag">Already added</span>` : ""}
-    </div>`).join("") : `<div class="imp-msg">No matching channels.</div>`;
+      ${c.added ? `<span class="tag">Already added</span>`
+        : c.corrected ? `<span class="tag" title="The screenshot looked like &quot;${esc(c.read_as)}&quot;. Make sure this is the right channel.">check: closest match</span>` : ""}
+    </div>`).join("") : `<div class="imp-msg">${imp.channels.length ? "No matching channels." : "No channels found yet."}</div>`;
   const n = imp.sel.size, btn = $("#importConfirm");
   btn.disabled = !n;
   btn.textContent = n ? `Add ${n} streamer${n === 1 ? "" : "s"}` : "Add";
 }
 
+// Kick: names Kick didn't recognise, editable so a misread letter can be fixed and checked again
+function renderMissing() {
+  const box = $("#impMissing");
+  if (!box) return;
+  if (!imp.missing.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="imp-sub">Not found on Kick: fix the spelling and check again, or remove</div>
+    ${imp.missing.map((n, i) => `<div class="imp-miss">
+      <input class="input" data-i="${i}" value="${esc(n)}" spellcheck="false" autocomplete="off">
+      <button class="btn" data-check="${i}">Check</button><button class="btn" data-drop="${i}" title="Remove">✕</button></div>`).join("")}`;
+  box.onclick = async e => {
+    const drop = e.target.closest("[data-drop]"), chk = e.target.closest("[data-check]");
+    if (drop) { imp.missing.splice(+drop.dataset.drop, 1); renderMissing(); return; }
+    if (!chk) return;
+    const i = +chk.dataset.check, name = box.querySelector(`input[data-i="${i}"]`).value.trim();
+    if (!name) return;
+    chk.disabled = true;
+    const r = await api().kick_check_names(name);
+    chk.disabled = false;
+    if (!r.ok) { $("#importError").textContent = r.error || ""; return; }
+    if (r.channels.length) { imp.missing.splice(i, 1); mergeKick(r, true); }
+    else { $("#importError").textContent = `Kick has no channel called "${name}".`; }
+  };
+}
+
+function showKickInput() {
+  $("#importHint").textContent = "Kick doesn't let apps read who you follow, so Stream Notifier reads the names from a screenshot.";
+  renderImport(state.kick_ready ? "kick-input" : "kick-keys");
+}
+
+function renderKickInput() {
+  const body = $("#importBody");
+  body.innerHTML = `<div class="drop" id="impDrop" tabindex="0">
+      Take a screenshot of your Kick follows with <span class="kbd">Win</span> + <span class="kbd">Shift</span> + <span class="kbd">S</span>,
+      then press <span class="kbd">Ctrl</span> + <span class="kbd">V</span> here.<br>
+      Or <b>drop image files</b> here, or <a class="link" id="impBrowse">choose files</a>.
+      <input type="file" id="impFile" accept="image/*" multiple hidden>
+    </div>
+    <div class="imp-where">Where to find the list: on kick.com, the <b>Following</b> list in the left sidebar
+      (click <b>Show More</b> until it lists everyone), or the Following tab in the Kick phone app.
+      Long list? Add several screenshots one after another.</div>
+    <div class="imp-type"><a class="link" id="impTypeLink">Type or paste names instead</a></div>
+    <div id="impTypeBox" hidden>
+      <textarea class="input" id="impTyped" placeholder="One channel name or kick.com link per line" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px"><div class="spacer"></div><button class="btn" id="impTypedGo">Check names</button></div>
+    </div>
+    ${imp?.channels.length || imp?.missing.length ? `<div class="imp-more"><a class="link" id="impBack">Back to the list (${imp.channels.length} found)</a></div>` : ""}`;
+  const drop = $("#impDrop");
+  $("#impBrowse").onclick = e => { e.stopPropagation(); $("#impFile").click(); };
+  drop.onclick = () => drop.focus();
+  $("#impFile").onchange = e => { readShots([...e.target.files]); e.target.value = ""; };
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = e => {
+    e.preventDefault(); drop.classList.remove("over");
+    readShots([...e.dataTransfer.files].filter(f => f.type.startsWith("image/")));
+  };
+  $("#impTypeLink").onclick = showTypeBox;
+  $("#impTypedGo").onclick = async () => {
+    const text = $("#impTyped").value;
+    $("#importError").textContent = "";
+    $("#impTypedGo").disabled = true;
+    const r = await api().kick_check_names(text);
+    $("#impTypedGo").disabled = false;
+    handleKickResult(r, false);
+  };
+  if ($("#impBack")) $("#impBack").onclick = () => renderImport("list");
+  setTimeout(() => drop.focus(), 30);
+}
+
+function showTypeBox() {
+  $("#impTypeBox").hidden = false;
+  $("#impTyped").focus();
+}
+
+// Ctrl+V of a screenshot anywhere in the import window (text pastes into the name box still work normally)
+document.addEventListener("paste", e => {
+  if (!importOpen() || impPlatform !== "kick" || !state.kick_ready) return;
+  const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === "file" && i.type.startsWith("image/"))
+    .map(i => i.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  e.preventDefault();
+  if (importMode !== "kick-input") renderImport("kick-input");
+  readShots(files);
+});
+
+const readFile = f => new Promise((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result); r.onerror = () => fail(r.error);
+  r.readAsDataURL(f);
+});
+
+async function readShots(files) {
+  if (!files.length) return;
+  $("#importError").textContent = "";
+  let anyNames = false;
+  for (let i = 0; i < files.length; i++) {
+    const drop = $("#impDrop");
+    if (drop) drop.innerHTML = `Reading screenshot${files.length > 1 ? ` ${i + 1} of ${files.length}` : ""}…`;
+    let r;
+    try { r = await api().kick_read_screenshot(await readFile(files[i])); }
+    catch { r = { ok: false, error: "Couldn't open that file." }; }
+    if (!r.ok) { if (importMode === "kick-input") renderKickInput(); handleKickResult(r, true); return; }
+    if (r.read) anyNames = true;
+    mergeKick(r, false);
+  }
+  if (!anyNames && !imp?.channels.length) {
+    renderKickInput();
+    $("#importError").textContent = "No channel names found in that picture. Make sure the Following list is in the screenshot, or type the names.";
+    return;
+  }
+  renderImport("list");
+  kickHint();
+}
+
+function handleKickResult(r, fromShot) {
+  if (r.need_keys) { renderImport("kick-keys"); return; }
+  if (!r.ok) {
+    $("#importError").textContent = r.error || "Something went wrong.";
+    if (r.no_ocr) showTypeBox();
+    return;
+  }
+  mergeKick(r, false);
+  if (!r.channels.length && !r.unmatched.length) return;
+  renderImport("list");
+  kickHint();
+}
+
+// Add Kick results to the list: found channels are ticked unless already added or matched only after
+// correcting a likely misread letter (those wait for the user to confirm)
+function mergeKick(r, rerender) {
+  if (!imp || imp.platform !== "kick") imp = { platform: "kick", channels: [], sel: new Set(), q: "", missing: [] };
+  const have = new Set(imp.channels.map(c => c.login));
+  for (const c of r.channels) {
+    if (have.has(c.login)) continue;
+    have.add(c.login);
+    imp.channels.push(c);
+    if (!c.added && !c.corrected) imp.sel.add(c.login);
+  }
+  const miss = new Set(imp.missing.map(n => n.toLowerCase()));
+  for (const n of r.unmatched || []) if (!miss.has(n.toLowerCase())) { miss.add(n.toLowerCase()); imp.missing.push(n); }
+  if (rerender && importMode === "list") { renderImportList(); renderMissing(); kickHint(); }
+}
+
+function kickHint() {
+  const found = imp.channels.length, miss = imp.missing.length;
+  $("#importHint").textContent = `Found ${found} Kick channel${found === 1 ? "" : "s"}` +
+    (miss ? `, ${miss} name${miss === 1 ? "" : "s"} not found` : "") + ". Check the list, then add.";
+}
+
 $("#importConfirm").onclick = async () => {
   if (importMode !== "list" || !imp.sel.size) return;
-  const r = await api().add_streamers("twitch", [...imp.sel]);
+  const r = await api().add_streamers(imp.platform, [...imp.sel]);
   if (!r.ok) { $("#importError").textContent = r.error; return; }
   closeModals();
   toast(r.added ? `Added ${r.added} streamer${r.added === 1 ? "" : "s"} - checking…` : "Those channels are already in your list");
