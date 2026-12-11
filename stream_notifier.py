@@ -43,6 +43,7 @@ UA = "StreamNotifier/2.0 (personal desktop app)"
 PLATFORM_LABEL = {"twitch": "Twitch", "kick": "Kick"}
 DEV_LINKS = {"twitch": "https://dev.twitch.tv/console/apps", "kick": "https://kick.com/settings/developer"}
 TWITCH_ID = "https://id.twitch.tv/oauth2"
+FOLLOWS_SCOPE = "user:read:follows"  # only requested when the user imports their followed channels
 # Client ID of the app's own Twitch application, registered with Client Type "Public".
 # A Client ID is not a secret (public clients have none), so it is fine to ship it in the exe.
 TWITCH_PUBLIC_CLIENT_ID = "3o48mwlklz6v0hxd9jqeeoluhp95oe"
@@ -63,6 +64,12 @@ def log(msg):
                 f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {msg}\n")
     except OSError:
         pass
+
+
+def fingerprint(secret):
+    """Short hash of a token for the log, so we can tell tokens apart without writing them down."""
+    import hashlib
+    return hashlib.sha256((secret or "").encode()).hexdigest()[:8] if secret else "-"
 
 
 def stream_url(platform, name):
@@ -93,10 +100,18 @@ def load_config():
 
 def save_config(cfg):
     os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = CONFIG_PATH + ".tmp"
+    tmp = f"{CONFIG_PATH}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
-    os.replace(tmp, CONFIG_PATH)
+    for attempt in range(5):  # a reader/scanner can hold config.json open for a moment
+        try:
+            os.replace(tmp, CONFIG_PATH)
+            return
+        except PermissionError:
+            if attempt == 4:
+                log("config: could not save (file in use)")
+                raise
+            time.sleep(0.1 * (attempt + 1))
 
 
 # ---------------------------------------------------------------- APIs
@@ -224,18 +239,20 @@ class TwitchAuth:
                                                       "refresh_token": login.get("refresh_token", "")})
         except urllib.error.HTTPError as e:
             msg = http_error_message(e)
-            log(f"twitch: token renewal failed: HTTP {e.code} {msg!r}")
+            log(f"twitch: token renewal failed: HTTP {e.code} {msg!r} (refresh {fingerprint(login.get('refresh_token'))})")
             if e.code in (400, 401):  # refresh token expired or revoked -> user has to sign in again
                 self.app.twitch_signed_out(f"Your Twitch sign-in expired ({msg or e.code}). Please sign in again.")
             raise
         except Exception as e:
             log(f"twitch: token renewal failed: {e!r}")
             raise
-        log(f"twitch: token renewed (expires in {d.get('expires_in')} s, new refresh token: {bool(d.get('refresh_token'))})")
+        new_refresh = d.get("refresh_token", login.get("refresh_token"))
         with self.app.lock:
-            self.app.cfg["twitch_login"] = {**login, "access_token": d["access_token"],
-                                            "refresh_token": d.get("refresh_token", login.get("refresh_token"))}
+            self.app.cfg["twitch_login"] = {**login, "access_token": d["access_token"], "refresh_token": new_refresh}
             save_config(self.app.cfg)
+        saved = (load_config().get("twitch_login") or {}).get("refresh_token")
+        log(f"twitch: token renewed (expires in {d.get('expires_in')} s, refresh {fingerprint(login.get('refresh_token'))}"
+            f" -> {fingerprint(new_refresh)}, on disk: {fingerprint(saved)})")
 
     def request(self, url, method=None, body=None):
         for attempt in range(2):
@@ -252,17 +269,24 @@ class TwitchAuth:
                 raise
 
     # ----- sign-in (Device Code Flow)
-    def start_signin(self):
+    def has_scope(self, scope):
+        return self.mode() == "user" and scope in (self.login.get("scopes") or [])
+
+    def start_signin(self, scopes=None):
+        """scopes: space-separated Twitch permissions. None keeps whatever the current sign-in already has,
+        so signing in again from Settings doesn't drop a permission granted for importing follows."""
         if not TWITCH_PUBLIC_CLIENT_ID:
             return {"ok": False, "error": "Twitch sign-in is not available in this build. Use your own API keys below."}
+        if scopes is None:
+            scopes = " ".join(self.login.get("scopes") or []) if self.mode() == "user" else ""
         try:
-            d = http_json(f"{TWITCH_ID}/device", form={"client_id": TWITCH_PUBLIC_CLIENT_ID, "scopes": ""})
+            d = http_json(f"{TWITCH_ID}/device", form={"client_id": TWITCH_PUBLIC_CLIENT_ID, "scopes": scopes})
         except Exception as e:
             return {"ok": False, "error": f"Could not reach Twitch ({describe_error(e)})."}
         with self.lock:
             self.error = self.app.cfg["twitch_auth_error"] = ""
             self.pending = {"user_code": d["user_code"], "uri": d["verification_uri"], "device_code": d["device_code"],
-                            "interval": max(1, int(d.get("interval", 5))),
+                            "interval": max(1, int(d.get("interval", 5))), "scopes": scopes,
                             "expires": time.time() + int(d.get("expires_in", 1800))}
             pending = self.pending
         webbrowser.open(pending["uri"])
@@ -274,7 +298,7 @@ class TwitchAuth:
             self.pending = None
 
     def _wait_for_signin(self, p):
-        form = {"client_id": TWITCH_PUBLIC_CLIENT_ID, "scopes": "", "device_code": p["device_code"],
+        form = {"client_id": TWITCH_PUBLIC_CLIENT_ID, "scopes": p["scopes"], "device_code": p["device_code"],
                 "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}
         interval = p["interval"]
         while self.pending is p and not self.app.quitting:
@@ -305,10 +329,10 @@ class TwitchAuth:
                     return
                 self.pending = None
             log(f"twitch: signed in as {info.get('login')} (token expires in {tok.get('expires_in')} s, "
-                f"refresh token: {bool(tok.get('refresh_token'))})")
+                f"refresh token: {bool(tok.get('refresh_token'))}, scopes: {info.get('scopes') or []})")
             self.app.twitch_signed_in({"client_id": TWITCH_PUBLIC_CLIENT_ID, "access_token": tok["access_token"],
                                        "refresh_token": tok.get("refresh_token", ""), "login": info.get("login", ""),
-                                       "user_id": info.get("user_id", "")})
+                                       "user_id": info.get("user_id", ""), "scopes": info.get("scopes") or []})
             return
 
     def _signin_failed(self, p, msg):
@@ -327,6 +351,7 @@ class TwitchAuth:
         with self.lock:
             p = self.pending
             return {"mode": self.mode(), "login": self.login.get("login", ""), "available": bool(TWITCH_PUBLIC_CLIENT_ID),
+                    "can_read_follows": self.has_scope(FOLLOWS_SCOPE),
                     "pending": {"user_code": p["user_code"], "uri": p["uri"]} if p else None,
                     "error": self.error or self.app.cfg.get("twitch_auth_error", "")}
 
@@ -497,6 +522,26 @@ class TwitchApi:
                 for s in d.get("segments") or [] if not s.get("canceled_until")]
         vac = d.get("vacation")
         return {"segments": segs[:3], "vacation": {"start": vac["start_time"], "end": vac["end_time"]} if vac else None}
+
+    def followed(self, user_id):
+        """Channels the signed-in user follows (needs user:read:follows), with avatars, A-Z."""
+        follows, cursor = [], ""
+        while True:
+            d = self.auth.request("https://api.twitch.tv/helix/channels/followed?first=100&user_id="
+                                  + urllib.parse.quote(user_id) + (f"&after={cursor}" if cursor else ""))
+            follows += d.get("data") or []
+            cursor = (d.get("pagination") or {}).get("cursor")
+            if not cursor or len(follows) >= 2000:
+                break
+        avatars = {}
+        ids = [f["broadcaster_id"] for f in follows]
+        for i in range(0, len(ids), 100):
+            q = "&".join("id=" + x for x in ids[i:i + 100])
+            for u in self.auth.request("https://api.twitch.tv/helix/users?" + q).get("data") or []:
+                avatars[u["id"]] = u.get("profile_image_url", "")
+        out = [{"login": f["broadcaster_login"].lower(), "display": f["broadcaster_name"],
+                "avatar": avatars.get(f["broadcaster_id"], "")} for f in follows]
+        return sorted(out, key=lambda c: c["display"].lower())
 
     def channel_info(self, user_id):
         d = self.auth.request("https://api.twitch.tv/helix/channels?broadcaster_id=" + urllib.parse.quote(user_id))
@@ -756,6 +801,18 @@ class JsApi:
         self._app.push_state()
         return r
 
+    def twitch_allow_follows(self):
+        """Sign in again, adding the read-only 'followed channels' permission."""
+        r = self._app.twitch_auth.start_signin(FOLLOWS_SCOPE)
+        self._app.push_state()
+        return r
+
+    def twitch_follows(self):
+        return self._app.twitch_follows()
+
+    def add_streamers(self, platform, names):
+        return self._app.add_streamers(platform, names)
+
     def twitch_cancel_signin(self):
         self._app.twitch_auth.cancel_signin()
         self._app.push_state()
@@ -805,7 +862,8 @@ class App:
         self.cfg = load_config()
         save_config(self.cfg)
         log(f"app: started (pid {os.getpid()}, {'exe' if FROZEN else 'source'}), "
-            f"twitch signed in: {bool(self.cfg['twitch_login'].get('access_token'))}")
+            f"twitch signed in: {bool(self.cfg['twitch_login'].get('access_token'))}, "
+            f"refresh {fingerprint(self.cfg['twitch_login'].get('refresh_token'))}")
         self.lock = threading.RLock()
         self.status = {}
         self.last_check = None
@@ -847,14 +905,17 @@ class App:
     def twitch_signed_in(self, login):
         try:
             with self.lock:
+                old = self.cfg.get("twitch_login") or {}
                 self.cfg["twitch_login"] = login
                 self.cfg["twitch_auth_error"] = ""
                 save_config(self.cfg)
-            log("twitch: sign-in saved to config")
+            log(f"twitch: sign-in saved to config (refresh {fingerprint(login.get('refresh_token'))})")
         except Exception:
             import traceback
             log("twitch: saving sign-in FAILED\n" + traceback.format_exc())
             raise
+        if old.get("access_token") and old.get("access_token") != login.get("access_token"):
+            threading.Thread(target=self.twitch_auth.revoke, args=(old,), daemon=True).start()  # replaced sign-in
         self.eventsub.restart()
         self.push_state()
         self.wake.set()
@@ -962,6 +1023,45 @@ class App:
         self.wake.set()
         self.sync_eventsub(plat)
         return {"ok": True, "platform": plat, "name": name}
+
+    def add_streamers(self, platform, names):
+        """Bulk add (import). Skips channels already in the list."""
+        if platform not in PLATFORM_LABEL:
+            return {"ok": False, "error": "Unknown platform"}
+        added = []
+        with self.lock:
+            have = {(s["platform"], s["name"]) for s in self.cfg["streamers"]}
+            for n in names:
+                n = str(n).strip().lower()
+                if re.fullmatch(r"[a-z0-9_\-]{2,30}", n) and (platform, n) not in have:
+                    self.cfg["streamers"].append({"platform": platform, "name": n, "notify": True})
+                    have.add((platform, n))
+                    added.append(n)
+            if added:
+                save_config(self.cfg)
+        if added:
+            self.push_state()
+            self.wake.set()
+            self.sync_eventsub(platform)
+        return {"ok": True, "added": len(added)}
+
+    def twitch_follows(self):
+        auth = self.twitch_auth
+        if not auth.has_scope(FOLLOWS_SCOPE):
+            return {"ok": False, "need_permission": True}
+        try:
+            channels = self.twitch.followed(auth.login["user_id"])
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):  # permission withdrawn on twitch.tv
+                return {"ok": False, "need_permission": True}
+            return {"ok": False, "error": f"Could not load your follows ({describe_error(e)})."}
+        except Exception as e:
+            return {"ok": False, "error": f"Could not load your follows ({describe_error(e)})."}
+        with self.lock:
+            have = {s["name"] for s in self.cfg["streamers"] if s["platform"] == "twitch"}
+        for c in channels:
+            c["added"] = c["login"] in have
+        return {"ok": True, "login": auth.login.get("login", ""), "channels": channels}
 
     def remove_streamer(self, platform, name):
         with self.lock:
