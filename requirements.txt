@@ -3,3 +3,11 @@ pystray>=0.19
 Pillow>=10
 winotify>=1.1
 websocket-client>=1.6
+# Windows' built-in text recognition (Kick follows import from screenshots)
+winrt-runtime>=4.2; sys_platform == "win32"
+winrt-Windows.Foundation>=3.0; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=3.0; sys_platform == "win32"
+winrt-Windows.Globalization>=3.0; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging>=3.0; sys_platform == "win32"
+winrt-Windows.Media.Ocr>=3.0; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=3.0; sys_platform == "win32"
