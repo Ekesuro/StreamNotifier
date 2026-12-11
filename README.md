@@ -5,6 +5,7 @@ A small Windows tray app that notifies you when your favorite **Twitch** and **K
 - Card view of live streamers with preview image, title, game, viewers and uptime
 - Windows notification when someone goes live, with a **Watch** button (instant for Twitch)
 - Turn notifications on or off per streamer
+- Alerts can get through Windows' Do Not Disturb while you play (see below)
 - Shows the next scheduled stream (or a break) for Twitch streamers who use the Twitch schedule
 - Quick view: left-click the tray icon to see who is live at a glance; drag it anywhere, or pin it on top
 - Light, dark, or follow Windows theme
@@ -45,6 +46,12 @@ With keys, alerts come from regular checks (every minute by default) instead of 
   text recognition, on your PC; the picture is never saved or sent anywhere. Every name is checked on Kick
   before you add it, so this needs your Kick keys.
 
+**Alerts during games (Windows 11).** Windows turns on Do Not Disturb while you play or use an app in full
+screen, and then only shows alerts from apps on its priority list. In **Settings → Alerts during games**, click
+**Open Windows notification settings**, then **Set priority notifications → Add apps → Stream Notifier**.
+**Send test alert in 10 s** gives you time to switch to a game and check. The app adds a Start menu shortcut
+so Windows lists it there.
+
 Your sign-in, keys and streamer list are stored locally in `%APPDATA%\StreamNotifier\config.json`.
 If something goes wrong, `%APPDATA%\StreamNotifier\log.txt` records sign-in and instant-alert events (never tokens).
 
@@ -68,6 +75,6 @@ GitHub Actions also builds the exe on a Windows runner for every push to `main`,
 
 ## Built with
 
-[pywebview](https://pywebview.flowrl.com/) · [pystray](https://github.com/moses-palmer/pystray) · [winotify](https://github.com/versa-syahptr/winotify) · [websocket-client](https://github.com/websocket-client/websocket-client) · [Pillow](https://python-pillow.org/)
+[pywebview](https://pywebview.flowrl.com/) · [pystray](https://github.com/moses-palmer/pystray) · [PyWinRT](https://github.com/pywinrt/pywinrt) · [winotify](https://github.com/versa-syahptr/winotify) · [websocket-client](https://github.com/websocket-client/websocket-client) · [Pillow](https://python-pillow.org/)
 
 Developed with help from [Claude](https://claude.com/claude-code) by Anthropic.
