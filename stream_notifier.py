@@ -11,6 +11,7 @@ import ctypes
 import ctypes.wintypes as wt
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 import winreg
+from concurrent.futures import ThreadPoolExecutor
 
 import pystray
 import websocket
@@ -878,6 +880,7 @@ class App:
         self.twitch, self.kick = TwitchApi(self.twitch_auth), KickApi()
         self.eventsub = TwitchEventSub(self)
         self.schedules = {}  # twitch login -> {"segments", "vacation", "next_fetch"}
+        self.schedule_wake = threading.Event()
         self.clock24 = system_uses_24h()
 
         api = JsApi(self)
@@ -1068,6 +1071,8 @@ class App:
             self.cfg["streamers"] = [s for s in self.cfg["streamers"]
                                      if not (s["platform"] == platform and s["name"] == name)]
             self.status.pop((platform, name), None)
+            if platform == "twitch":
+                self.schedules.pop(name, None)
             save_config(self.cfg)
         self.push_state()
         self.sync_eventsub(platform)
@@ -1152,29 +1157,69 @@ class App:
                     err = describe_error(e)
                     results.update({(plat, n): {"state": "error", "error": err} for n in names})
             self.apply_results(results)
-            self.refresh_schedules([s["name"] for s in streamers if s["platform"] == "twitch"])
+            self.schedule_wake.set()  # schedules are fetched on their own thread, never delaying status checks
             self.wake.wait(interval)
             self.wake.clear()
 
-    def refresh_schedules(self, names):
-        """Twitch schedules change rarely: fetch each every 30 min (5 min after an error)."""
+    SCHEDULE_WORKERS = 4      # parallel schedule requests
+    SCHEDULE_BATCH = 100      # schedules per round, and at most one round every SCHEDULE_GAP seconds:
+    SCHEDULE_GAP = 15         # <= 400 requests/min, leaving room under Twitch's 800/min for status checks
+
+    def schedule_loop(self):
+        """Twitch schedules change rarely: fetch each about every 30 min (5 min after an error).
+        Runs apart from poll_loop so hundreds of channels don't hold up live checks."""
+        with ThreadPoolExecutor(max_workers=self.SCHEDULE_WORKERS, thread_name_prefix="schedule") as pool:
+            while not self.quitting:
+                started, more = time.time(), False
+                try:
+                    more = self.refresh_schedules(pool)
+                except Exception as e:
+                    log(f"schedules: refresh failed {e!r}")
+                # Wait for the next poll (or 10 min), but never start rounds closer than SCHEDULE_GAP apart
+                if not more:
+                    self.schedule_wake.wait(600)
+                time.sleep(max(0.0, started + self.SCHEDULE_GAP - time.time()))
+                self.schedule_wake.clear()
+
+    def refresh_schedules(self, pool):
+        """Fetch one batch of due schedules in parallel. Returns True if more are still due."""
         if not self.twitch_auth.mode():
-            return
-        changed = False
-        for n in names:
-            uid, cached = self.twitch.user_ids.get(n), self.schedules.get(n)
-            if not uid or (cached and time.time() < cached["next_fetch"]):
-                continue
+            return False
+        with self.lock:
+            names = [s["name"] for s in self.cfg["streamers"] if s["platform"] == "twitch"]
+            now = time.time()
+            due = [n for n in names if self.twitch.user_ids.get(n)
+                   and (n not in self.schedules or now >= self.schedules[n]["next_fetch"])]
+            # Never-fetched channels first (e.g. a fresh import), then the most overdue
+            due.sort(key=lambda n: self.schedules[n]["next_fetch"] if n in self.schedules else 0)
+        batch = due[:self.SCHEDULE_BATCH]
+        if not batch:
+            return False
+
+        def fetch(n):
             try:
-                self.schedules[n] = {**self.twitch.schedule(uid), "next_fetch": time.time() + 1800}
+                # Spread the next fetch out so a big list doesn't all come due at the same moment again
+                return n, {**self.twitch.schedule(self.twitch.user_ids[n]),
+                           "next_fetch": time.time() + 1800 + random.uniform(0, 300)}
             except Exception:
-                self.schedules[n] = {**(cached or {"segments": [], "vacation": None}), "next_fetch": time.time() + 300}
-            changed = True
-        if changed:
-            self.push_state()
+                return n, None
+
+        results = list(pool.map(fetch, batch))
+        with self.lock:
+            still_listed = {s["name"] for s in self.cfg["streamers"] if s["platform"] == "twitch"}
+            for n, sch in results:
+                if n not in still_listed:
+                    self.schedules.pop(n, None)
+                elif sch:
+                    self.schedules[n] = sch
+                else:
+                    cached = self.schedules.get(n) or {"segments": [], "vacation": None}
+                    self.schedules[n] = {**cached, "next_fetch": time.time() + 300}
+        self.push_state()
+        return len(due) > len(batch)
 
     def apply_results(self, results):
-        to_notify = []
+        to_notify, already_live = [], []
         with self.lock:
             notify = {(s["platform"], s["name"]): s["notify"] for s in self.cfg["streamers"]}
             for key, st in results.items():
@@ -1190,11 +1235,20 @@ class App:
                 if st["state"] in ("live", "offline") and not st.get("avatar") and prev.get("avatar"):
                     st["avatar"] = prev["avatar"]
                 if st["state"] == "live" and prev.get("state") != "live" and notify[key]:
-                    to_notify.append((key, st))
+                    # Seen offline before: a real "went live". Otherwise this is the first known state (app start,
+                    # newly added/imported, recovered from errors): they were already live, so no alert each.
+                    if prev.get("state") == "offline":
+                        to_notify.append((key, st))
+                    else:
+                        already_live.append((key, st))
                 self.status[key] = st
             self.last_check = time.strftime("%H:%M:%S")
         for key, st in to_notify:
             self.notify(key, st)
+        if len(already_live) == 1:
+            self.notify(*already_live[0])
+        elif already_live:
+            self.notify_already_live(already_live)
         self.push_state()
 
     def notify(self, key, st):
@@ -1210,6 +1264,22 @@ class App:
                 n = Notification(app_id=APP, title=title[:100], msg=msg[:250], icon=ICON_PNG, launch=url)
                 n.set_audio(audio.Default, loop=False)
                 n.add_actions(label="Watch", launch=url)
+                n.show()
+            except Exception:
+                pass
+        threading.Thread(target=show, daemon=True).start()
+
+    def notify_already_live(self, entries):
+        """One toast for streamers that were already live when first checked, instead of one each."""
+        names = [st.get("display") or name for (_, name), st in entries]
+        shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+        title = f"{len(names)} streamers are live"
+        log(f"app: {len(names)} streamers already live at first check, one summary alert")
+
+        def show():
+            try:
+                n = Notification(app_id=APP, title=title[:100], msg=shown[:250], icon=ICON_PNG)
+                n.set_audio(audio.Default, loop=False)
                 n.show()
             except Exception:
                 pass
@@ -1374,6 +1444,7 @@ class App:
             return
         self.quitting = True
         self.wake.set()
+        self.schedule_wake.set()
         try:
             self.tray.stop()
         except Exception:
@@ -1386,6 +1457,7 @@ class App:
 
     def on_start(self):
         threading.Thread(target=self.poll_loop, daemon=True).start()
+        threading.Thread(target=self.schedule_loop, daemon=True).start()
         threading.Thread(target=self.run_tray, daemon=True).start()
         self.eventsub.start()
         self.flyout.events.loaded += lambda: self.prepare_flyout()
