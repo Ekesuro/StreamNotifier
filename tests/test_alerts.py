@@ -94,6 +94,7 @@ class Shortcuts(unittest.TestCase):
 class AppToasts(unittest.TestCase):
     def make_app(self):
         app = sn.App.__new__(sn.App)
+        app.cfg = {}
         return app
 
     def test_urgent_first_then_normal_then_winotify(self):
@@ -107,7 +108,8 @@ class AppToasts(unittest.TestCase):
                 mock.patch.object(sn, "log"):
             winotify = sys.modules["winotify"]
             winotify.Notification.reset_mock()
-            app.toast("T", ["a"], launch="https://x", actions=[("Watch", "https://x")], background=False)
+            app.toast("T", ["a"], launch="https://x", actions=[("Watch", "https://x")], background=False,
+                      style="important")
         self.assertEqual(sent, ["urgent", None])
         winotify.Notification.assert_called_once()
         self.assertEqual(winotify.Notification.call_args.kwargs["app_id"], wn.APP_ID)
@@ -121,8 +123,23 @@ class AppToasts(unittest.TestCase):
             if on_failed:
                 on_failed(-2143420143)  # Windows reports the urgent toast failed
         with mock.patch.object(sn.win_notify, "show_toast", side_effect=show), mock.patch.object(sn, "log"):
-            app.toast("T", ["a"], tag="twitch-ann", background=False)
+            app.toast("T", ["a"], tag="twitch-ann", background=False, style="important")
         self.assertEqual(calls, [("urgent", "twitch-ann"), (None, "twitch-ann")])
+
+    def test_alert_style_setting(self):
+        app = self.make_app()
+        for saved, expected in ((None, [None]), ("standard", [None]), ("important", ["urgent"]), ("bogus", [None])):
+            app.cfg = {} if saved is None else {"alert_style": saved}
+            calls = []
+            with mock.patch.object(sn.win_notify, "show_toast",
+                                   side_effect=lambda xml, tag, on_failed=None: calls.append(
+                                       ET.fromstring(xml).get("scenario"))):
+                app.toast("T", ["a"], background=False)
+            self.assertEqual(calls, expected, saved)
+
+    def test_default_style_is_standard(self):
+        with mock.patch.object(sn, "CONFIG_PATH", "/nonexistent/config.json"):
+            self.assertEqual(sn.load_config()["alert_style"], "standard")
 
     def test_notify_builds_live_alert(self):
         app = self.make_app()

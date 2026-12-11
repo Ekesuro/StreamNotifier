@@ -46,6 +46,7 @@ START_MENU_DIR = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows
 STARTUP_LNK = os.path.join(START_MENU_DIR, "Startup", "Stream Notifier.lnk")
 START_MENU_LNK = os.path.join(START_MENU_DIR, "Stream Notifier.lnk")  # makes Windows list the app (priority list)
 UA = "StreamNotifier/2.0 (personal desktop app)"
+ALERT_STYLES = ("standard", "important")
 PLATFORM_LABEL = {"twitch": "Twitch", "kick": "Kick"}
 DEV_LINKS = {"twitch": "https://dev.twitch.tv/console/apps", "kick": "https://kick.com/settings/developer"}
 TWITCH_ID = "https://id.twitch.tv/oauth2"
@@ -92,6 +93,9 @@ def load_config():
         "kick": {"client_id": "", "client_secret": ""},
         "interval": 60,
         "theme": "system",
+        # "standard": normal toasts (full content; shown during Do Not Disturb only for priority-list apps)
+        # "important": urgent toasts, always break through, but full screen shows only "View notification"
+        "alert_style": "standard",
         "flyout": {"pos": None, "pinned": False},  # quick view: saved top-left [x, y] in screen pixels
         "streamers": [],  # new users start empty and add their own
     }
@@ -857,8 +861,8 @@ class JsApi:
     def open_notification_settings(self):
         self._app.open_notification_settings()
 
-    def send_test_alert(self, delay=10):
-        self._app.send_test_alert(delay)
+    def send_test_alert(self, delay=10, style=None):
+        self._app.send_test_alert(delay, style)
 
     def refresh(self):
         self._app.wake.set()
@@ -1237,6 +1241,7 @@ class App:
         with self.lock:
             return {"twitch": dict(self.cfg["twitch"]), "kick": dict(self.cfg["kick"]), "twitch_auth": twitch,
                     "interval": self.cfg["interval"], "theme": self.cfg.get("theme", "system"),
+                    "alert_style": self.alert_style(),
                     "startup": startup_enabled(), "notifications_blocked": win_notify.notifications_blocked()}
 
     def save_settings(self, s):
@@ -1250,6 +1255,8 @@ class App:
                 self.cfg["interval"] = 60
             if s.get("theme") in ("system", "light", "dark"):
                 self.cfg["theme"] = s["theme"]
+            if s.get("alert_style") in ALERT_STYLES:
+                self.cfg["alert_style"] = s["alert_style"]
             save_config(self.cfg)
         error = None
         try:
@@ -1406,20 +1413,29 @@ class App:
         log(f"app: {len(names)} streamers already live at first check, one summary alert")
         self.toast(f"{len(names)} streamers are live", [shown], tag="already-live")
 
-    def send_test_alert(self, delay=10):
-        """Test toast after `delay` s, so the user can switch to a game first."""
+    def alert_style(self):
+        style = self.cfg.get("alert_style")
+        return style if style in ALERT_STYLES else "standard"
+
+    def send_test_alert(self, delay=10, style=None):
+        """Test toast after `delay` s, so the user can switch to a game first. `style` lets Settings test
+        a style before saving it; None uses the saved one."""
+        style = style if style in ALERT_STYLES else self.alert_style()
+
         def later():
             time.sleep(max(0, min(int(delay), 60)))
-            log("app: sending test alert")
-            self.toast("Test alert from Stream Notifier", ["This is how a \"went live\" alert looks.",
-                                                           "If you saw it over your game, you're all set."],
-                       tag="test", background=False)
+            log(f"app: sending test alert ({style})")
+            self.toast(f"Test alert ({style.capitalize()} style)",
+                       ["This is how a \"went live\" alert looks.", "Streamer name and stream title appear here."],
+                       tag="test", background=False, style=style)
         threading.Thread(target=later, daemon=True).start()
 
-    def toast(self, title, lines, launch=None, actions=(), tag=None, background=True):
-        """Show a Windows toast under our app ID, marked urgent so it can get through Do Not Disturb
-        when the user put the app on the priority list. Falls back to a normal toast, then to winotify."""
+    def toast(self, title, lines, launch=None, actions=(), tag=None, background=True, style=None):
+        """Show a Windows toast under our app ID. "important" style marks it urgent (always breaks through
+        Do Not Disturb; Windows hides the content over full-screen apps until clicked). Falls back to a
+        normal toast, then to winotify."""
         lines = [str(l)[:250] for l in lines if l]
+        important = (style or self.alert_style()) == "important"
 
         def build(urgent):
             return win_notify.toast_xml(title[:100], lines, launch=launch, actions=actions, icon=ICON_PNG,
@@ -1433,7 +1449,7 @@ class App:
                 log(f"app: normal toast failed: {e!r}")
 
         def show():
-            for urgent in (True, False):
+            for urgent in ((True, False) if important else (False,)):
                 try:
                     win_notify.show_toast(build(urgent), tag, on_failed=dropped if urgent else None)
                     return

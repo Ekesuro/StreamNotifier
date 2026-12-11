@@ -47,10 +47,15 @@ With keys, alerts come from regular checks (every minute by default) instead of 
   before you add it, so this needs your Kick keys.
 
 **Alerts during games (Windows 11).** Windows turns on Do Not Disturb while you play or use an app in full
-screen, and then only shows alerts from apps on its priority list. In **Settings → Alerts during games**, click
-**Open Windows notification settings**, then **Set priority notifications → Add apps → Stream Notifier**.
+screen. **Settings → Alerts during games → Alert style**:
+- **Standard** (default, recommended): full alert with streamer and title. During Do Not Disturb it only pops up
+  if Stream Notifier is on Windows' priority list: click **Open Windows notification settings**, then
+  **Set priority notifications → Add apps → Stream Notifier**.
+- **Important**: always breaks through Do Not Disturb, but over full-screen apps Windows only shows
+  "New important notification" with a **View notification** button (a Windows 11 privacy rule).
+
 **Send test alert in 10 s** gives you time to switch to a game and check. The app adds a Start menu shortcut
-so Windows lists it there.
+so Windows lists it on the priority list.
 
 Your sign-in, keys and streamer list are stored locally in `%APPDATA%\StreamNotifier\config.json`.
 If something goes wrong, `%APPDATA%\StreamNotifier\log.txt` records sign-in and instant-alert events (never tokens).
