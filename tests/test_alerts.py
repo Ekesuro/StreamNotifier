@@ -91,6 +91,40 @@ class Shortcuts(unittest.TestCase):
         self.assertEqual(write.call_args.args[0], sn.STARTUP_LNK)
 
 
+class Diagnostics(unittest.TestCase):
+    def test_identity_report_flags_mismatch(self):
+        with mock.patch.object(wn, "process_app_id", return_value=wn.APP_ID), \
+                mock.patch.object(wn, "registered_name", return_value="Stream Notifier"):
+            r = wn.identity_report({"start menu": {"app_id": wn.APP_ID}, "startup": {"app_id": ""}})
+        self.assertIn(f"process {wn.APP_ID}", r)
+        self.assertIn("registry ok", r)
+        self.assertIn(f"start menu shortcut {wn.APP_ID}", r)
+        self.assertNotIn(f"{wn.APP_ID} MISMATCH", r)
+        self.assertIn("startup shortcut (no ID) MISMATCH", r)
+
+    def test_identity_report_missing(self):
+        with mock.patch.object(wn, "process_app_id", return_value=""), \
+                mock.patch.object(wn, "registered_name", return_value=""):
+            r = wn.identity_report({"start menu": None})
+        self.assertIn("process (none)", r)
+        self.assertIn("registry MISSING", r)
+        self.assertIn("start menu shortcut missing", r)
+
+    def test_toast_logs_app_id_and_state(self):
+        app = sn.App.__new__(sn.App)
+        app.cfg = {}
+        with mock.patch.object(sn.win_notify, "show_toast"), \
+                mock.patch.object(sn.win_notify, "notification_state", return_value="busy"), \
+                mock.patch.object(sn.win_notify, "notifications_blocked", return_value=None), \
+                mock.patch.object(sn.threading, "Thread"), mock.patch.object(sn, "log") as log:
+            app.toast("T", ["a"], tag="test", background=False)
+        text = " | ".join(c.args[0] for c in log.call_args_list)
+        self.assertIn(f"app ID {wn.APP_ID}", text)
+        self.assertIn("style standard", text)
+        self.assertIn("state: busy", text)
+        self.assertIn("shown as standard toast", text)
+
+
 class AppToasts(unittest.TestCase):
     def make_app(self):
         app = sn.App.__new__(sn.App)
@@ -101,7 +135,7 @@ class AppToasts(unittest.TestCase):
         app = self.make_app()
         sent = []
 
-        def fail(xml, tag, on_failed=None):
+        def fail(xml, tag, on_failed=None, **_):
             sent.append(ET.fromstring(xml).get("scenario"))
             raise OSError("nope")
         with mock.patch.object(sn.win_notify, "show_toast", side_effect=fail), \
@@ -118,7 +152,7 @@ class AppToasts(unittest.TestCase):
         app = self.make_app()
         calls = []
 
-        def show(xml, tag, on_failed=None):
+        def show(xml, tag, on_failed=None, **_):
             calls.append((ET.fromstring(xml).get("scenario"), tag))
             if on_failed:
                 on_failed(-2143420143)  # Windows reports the urgent toast failed
@@ -132,7 +166,7 @@ class AppToasts(unittest.TestCase):
             app.cfg = {} if saved is None else {"alert_style": saved}
             calls = []
             with mock.patch.object(sn.win_notify, "show_toast",
-                                   side_effect=lambda xml, tag, on_failed=None: calls.append(
+                                   side_effect=lambda xml, tag, on_failed=None, **_: calls.append(
                                        ET.fromstring(xml).get("scenario"))):
                 app.toast("T", ["a"], background=False)
             self.assertEqual(calls, expected, saved)

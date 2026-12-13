@@ -814,6 +814,10 @@ def sync_shortcuts():
                 log(f"app: shortcut updated: {os.path.basename(os.path.dirname(path))}\\{os.path.basename(path)}")
         except Exception as e:
             log(f"app: could not write shortcut {path}: {e!r}")
+    shortcuts = {"start menu": win_notify.read_shortcut(START_MENU_LNK)}
+    if startup_enabled():
+        shortcuts["startup"] = win_notify.read_shortcut(STARTUP_LNK)
+    log("app: identity: " + win_notify.identity_report(shortcuts))
 
 
 def parse_streamer(text, default_platform):
@@ -1435,7 +1439,17 @@ class App:
         Do Not Disturb; Windows hides the content over full-screen apps until clicked). Falls back to a
         normal toast, then to winotify."""
         lines = [str(l)[:250] for l in lines if l]
-        important = (style or self.alert_style()) == "important"
+        style = style if style in ALERT_STYLES else self.alert_style()
+        important = style == "important"
+        tag = tag or f"alert-{time.time():.0f}"
+
+        def event(what):
+            log(f"app: toast {tag}: {what}")
+
+        def check_center():
+            time.sleep(3)
+            event({True: "in notification centre", False: "NOT in notification centre",
+                   None: "notification centre unreadable"}[win_notify.in_notification_center(tag)])
 
         def build(urgent):
             return win_notify.toast_xml(title[:100], lines, launch=launch, actions=actions, icon=ICON_PNG,
@@ -1449,9 +1463,15 @@ class App:
                 log(f"app: normal toast failed: {e!r}")
 
         def show():
+            event(f"sending, style {style}, app ID {win_notify.APP_ID}, "
+                  f"Windows notification state: {win_notify.notification_state()}, "
+                  f"app notifications: {win_notify.notifications_blocked() or 'on'}")
             for urgent in ((True, False) if important else (False,)):
                 try:
-                    win_notify.show_toast(build(urgent), tag, on_failed=dropped if urgent else None)
+                    win_notify.show_toast(build(urgent), tag, on_failed=dropped if urgent else None,
+                                          on_event=event)
+                    event(f"shown as {'urgent' if urgent else 'standard'} toast")
+                    threading.Thread(target=check_center, daemon=True).start()
                     return
                 except Exception as e:
                     log(f"app: {'urgent' if urgent else 'normal'} toast failed: {e!r}")
@@ -1491,7 +1511,10 @@ class App:
             pystray.MenuItem("Open Stream Notifier", lambda: self.show_main()),
             pystray.MenuItem("Refresh now", lambda: self.wake.set()),
             pystray.MenuItem("Reset quick view position", lambda: self.reset_flyout_position()),
-            pystray.MenuItem("Send test alert in 10 s", lambda: self.send_test_alert(10)),
+            pystray.MenuItem("Send test alert in 10 s", pystray.Menu(
+                pystray.MenuItem("Standard", lambda: self.send_test_alert(10, "standard")),
+                pystray.MenuItem("Important", lambda: self.send_test_alert(10, "important")),
+            )),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit", lambda: self.quit()),
         ))

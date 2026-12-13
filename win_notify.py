@@ -40,9 +40,10 @@ def toast_xml(title, lines=(), *, launch=None, actions=(), icon=None, urgent=Tru
 _recent = collections.deque(maxlen=20)  # keep recent toasts (and their failed handlers) alive
 
 
-def show_toast(xml, tag=None, on_failed=None):
+def show_toast(xml, tag=None, on_failed=None, on_event=None):
     """Show a toast via WinRT. Raises if Windows refuses it outright; on_failed(error_code) is called if
-    Windows drops it later (the caller can then retry with a plainer toast)."""
+    Windows drops it later (the caller can then retry with a plainer toast). on_event(text) gets
+    "failed ..." / "dismissed ..." for the diagnostic log."""
     from winrt.windows.data.xml.dom import XmlDocument
     from winrt.windows.ui.notifications import ToastNotification, ToastNotificationManager
 
@@ -51,10 +52,81 @@ def show_toast(xml, tag=None, on_failed=None):
     toast = ToastNotification(doc)
     if tag:
         toast.tag = tag[:64]  # a newer alert for the same channel replaces the old one in the notification center
-    if on_failed:
-        toast.add_failed(lambda _sender, args: on_failed(getattr(args, "error_code", None)))
+    def failed(_sender, args):
+        code = getattr(args, "error_code", None)
+        if on_event:
+            on_event(f"failed (error {code})")
+        if on_failed:
+            on_failed(code)
+    toast.add_failed(failed)
+    if on_event:
+        reasons = {0: "by the user", 1: "by the app", 2: "timed out (banner was shown)"}
+        toast.add_dismissed(lambda _s, args: on_event(
+            "dismissed " + reasons.get(int(getattr(args, "reason", -1)), str(getattr(args, "reason", "?")))))
     _recent.append(toast)
     ToastNotificationManager.create_toast_notifier_with_id(APP_ID).show(toast)
+
+
+def in_notification_center(tag):
+    """True/False whether a toast with this tag is in the notification centre, None if it can't be read."""
+    try:
+        from winrt.windows.ui.notifications import ToastNotificationManager
+        return any(t.tag == tag[:64] for t in ToastNotificationManager.history.get_history_with_id(APP_ID))
+    except Exception:
+        return None
+
+
+_QUNS = {1: "no user signed in", 2: "busy (a full-screen app is in front)", 3: "Direct3D exclusive full screen",
+         4: "presentation mode", 5: "accepts notifications", 6: "quiet time (first hour after an update)",
+         7: "a Store app is in front"}
+
+
+def notification_state():
+    """What Windows reports about showing notifications right now (SHQueryUserNotificationState)."""
+    try:
+        v = ctypes.c_int()
+        if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(v)) == 0:
+            return _QUNS.get(v.value, f"state {v.value}")
+    except Exception:
+        pass
+    return "unknown"
+
+
+def process_app_id():
+    """The AppUserModelID Windows has for this process ("" if none was set)."""
+    try:
+        p = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(p)) != 0:
+            return ""
+        value = p.value or ""
+        ctypes.windll.ole32.CoTaskMemFree(p)
+        return value
+    except Exception:
+        return ""
+
+
+def registered_name():
+    """DisplayName registered for APP_ID under HKCU\\Software\\Classes\\AppUserModelId, or ""."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _AUMID_KEY) as k:
+            return winreg.QueryValueEx(k, "DisplayName")[0]
+    except OSError:
+        return ""
+
+
+def identity_report(shortcuts):
+    """One log line comparing the IDs the toasts use with the process and the shortcuts.
+    shortcuts: {label: read_shortcut(path) result or None}."""
+    parts = [f"toasts use {APP_ID}", f"process {process_app_id() or '(none)'}",
+             f"registry {'ok' if registered_name() else 'MISSING'}"]
+    for label, sc in shortcuts.items():
+        if sc is None:
+            parts.append(f"{label} shortcut missing")
+        else:
+            sid = sc.get("app_id") or "(no ID)"
+            parts.append(f"{label} shortcut {sid}{'' if sid == APP_ID else ' MISMATCH'}")
+    return ", ".join(parts)
 
 
 def notifications_blocked():
