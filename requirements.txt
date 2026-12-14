@@ -1,7 +1,7 @@
 pywebview>=6.0
 pystray>=0.19
 Pillow>=10
-winotify>=1.1
+winotify>=1.1  # fallback only; toasts go through WinRT (win_notify.py)
 websocket-client>=1.6
 # Windows' built-in text recognition (Kick follows import from screenshots)
 winrt-runtime>=4.2; sys_platform == "win32"
@@ -11,3 +11,6 @@ winrt-Windows.Globalization>=3.0; sys_platform == "win32"
 winrt-Windows.Graphics.Imaging>=3.0; sys_platform == "win32"
 winrt-Windows.Media.Ocr>=3.0; sys_platform == "win32"
 winrt-Windows.Storage.Streams>=3.0; sys_platform == "win32"
+# Toasts under the app's own identity (priority list, urgent alerts)
+winrt-Windows.UI.Notifications>=3.0; sys_platform == "win32"
+winrt-Windows.Data.Xml.Dom>=3.0; sys_platform == "win32"

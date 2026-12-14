@@ -39,7 +39,7 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Check syntax
-        run: python -m compileall -q stream_notifier.py kick_import.py build.py
+        run: python -m compileall -q stream_notifier.py kick_import.py win_notify.py build.py
 
       - name: Run tests
         run: python -m unittest discover -v tests
