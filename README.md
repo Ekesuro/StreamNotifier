@@ -48,9 +48,10 @@ With keys, alerts come from regular checks (every minute by default) instead of 
 
 **Alerts during games (Windows 11).** Windows turns on Do Not Disturb while you play or use an app in full
 screen. **Settings → Alerts during games → Alert style**:
-- **Standard** (default, recommended): full alert with streamer and title. During Do Not Disturb it only pops up
+- **Standard** (default): full alert with streamer and title. During Do Not Disturb it only pops up
   if Stream Notifier is on Windows' priority list: click **Open Windows notification settings**, then
-  **Set priority notifications → Add apps → Stream Notifier**.
+  **Set priority notifications → Add apps → Stream Notifier**. Over a full-screen app or game (borderless
+  included) Windows shows no banner at all, even for priority apps; the alert waits in the notification centre.
 - **Important**: always breaks through Do Not Disturb, but over full-screen apps Windows only shows
   "New important notification" with a **View notification** button (a Windows 11 privacy rule).
 
