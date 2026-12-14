@@ -35,6 +35,7 @@ import win_notify
 
 APP = "Stream Notifier"
 FLYOUT_TITLE = "Stream Notifier - Quick view"
+POPUP_TITLE = "Stream Notifier - Alert"
 FROZEN = getattr(sys, "frozen", False)  # True when running as a PyInstaller .exe
 HERE = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 UI_DIR = os.path.join(getattr(sys, "_MEIPASS", HERE), "ui")
@@ -47,6 +48,10 @@ STARTUP_LNK = os.path.join(START_MENU_DIR, "Startup", "Stream Notifier.lnk")
 START_MENU_LNK = os.path.join(START_MENU_DIR, "Stream Notifier.lnk")  # makes Windows list the app (priority list)
 UA = "StreamNotifier/2.0 (personal desktop app)"
 ALERT_STYLES = ("standard", "important")
+POPUP_MODES = ("auto", "always", "off")  # auto: only when Windows would hide the toast banner
+POPUP_SECONDS = 8
+POPUP_MAX = 3            # alerts shown at once; older ones drop off
+POPUP_CSS_W, POPUP_CARD_H, POPUP_GAP, POPUP_MARGIN = 360, 92, 8, 16
 PLATFORM_LABEL = {"twitch": "Twitch", "kick": "Kick"}
 DEV_LINKS = {"twitch": "https://dev.twitch.tv/console/apps", "kick": "https://kick.com/settings/developer"}
 TWITCH_ID = "https://id.twitch.tv/oauth2"
@@ -96,6 +101,7 @@ def load_config():
         # "standard": normal toasts (full content; shown during Do Not Disturb only for priority-list apps)
         # "important": urgent toasts, always break through, but full screen shows only "View notification"
         "alert_style": "standard",
+        "popup": "auto",  # own in-game pop-up: auto / always / off
         "flyout": {"pos": None, "pinned": False},  # quick view: saved top-left [x, y] in screen pixels
         "streamers": [],  # new users start empty and add their own
     }
@@ -702,6 +708,9 @@ VK_LBUTTON = 0x01
 user32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
 user32.MonitorFromPoint.restype = ctypes.c_void_p
 user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+user32.MonitorFromWindow.argtypes = [_HWND, wt.DWORD]
+user32.MonitorFromWindow.restype = ctypes.c_void_p
+WS_EX_NOACTIVATE, WS_EX_TOPMOST = 0x08000000, 0x8
 
 
 class MONITORINFO(ctypes.Structure):
@@ -714,6 +723,41 @@ def monitor_work_area(x, y):
     mi.cbSize = ctypes.sizeof(mi)
     user32.GetMonitorInfoW(user32.MonitorFromPoint(wt.POINT(int(x), int(y)), 2), ctypes.byref(mi))  # NEAREST
     return mi.rcWork
+
+
+def foreground_monitor():
+    """(monitor rect, scale) of the monitor the foreground window (e.g. the game) is on. Full monitor area,
+    not the work area: a full-screen game covers the taskbar too."""
+    hmon = user32.MonitorFromWindow(user32.GetForegroundWindow(), 2)  # MONITOR_DEFAULTTONEAREST
+    mi = MONITORINFO()
+    mi.cbSize = ctypes.sizeof(mi)
+    user32.GetMonitorInfoW(hmon, ctypes.byref(mi))
+    scale = 1.0
+    try:
+        dx, dy = wt.UINT(), wt.UINT()
+        if ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(hmon), 0, ctypes.byref(dx), ctypes.byref(dy)) == 0:
+            scale = dx.value / 96 or 1.0
+    except Exception:
+        pass
+    return mi.rcMonitor, scale
+
+
+def popup_rect(monitor, scale, count):
+    """Top-right corner of the monitor: (x, y, w, h) in pixels for `count` stacked alert cards."""
+    w = int(POPUP_CSS_W * scale)
+    h = int((count * POPUP_CARD_H + max(0, count - 1) * POPUP_GAP) * scale)
+    m = int(POPUP_MARGIN * scale)
+    return monitor.right - w - m, monitor.top + m, w, h
+
+
+def popup_wanted(mode, state_code):
+    """Should the own pop-up show? Never over an exclusive full-screen (Direct3D) game: nothing can draw
+    over it, and a topmost window can make some games minimise."""
+    if mode == "off" or state_code == win_notify.QUNS_D3D_FULL_SCREEN:
+        return False
+    if mode == "always":
+        return True
+    return state_code in (win_notify.QUNS_BUSY, win_notify.QUNS_PRESENTATION)  # Windows hides banners then
 
 
 def window_rect(hwnd):
@@ -865,8 +909,8 @@ class JsApi:
     def open_notification_settings(self):
         self._app.open_notification_settings()
 
-    def send_test_alert(self, delay=10, style=None):
-        self._app.send_test_alert(delay, style)
+    def send_test_alert(self, delay=10, style=None, popup=None):
+        self._app.send_test_alert(delay, style, popup)
 
     def refresh(self):
         self._app.wake.set()
@@ -929,6 +973,12 @@ class JsApi:
     def open_main(self, page=""):
         self._app.show_main(page)
 
+    def popup_open(self, alert_id):
+        self._app.popup_open(alert_id)
+
+    def popup_close(self, alert_id):
+        self._app.popup_close(alert_id)
+
     def quit(self):
         threading.Thread(target=self._app.quit, daemon=True).start()
 
@@ -979,6 +1029,15 @@ class App:
             frameless=True, easy_drag=False, resizable=False, on_top=False, hidden=True,
             background_color="#1a1a1f" if dark else "#ffffff")
         self.flyout_xy = None  # where position_flyout() last put it (to notice user drags)
+        # Own in-game alert: never takes focus (focus=False + WS_EX_NOACTIVATE), shown top right of the game's monitor
+        self.popup = webview.create_window(
+            POPUP_TITLE, url=os.path.join(UI_DIR, "popup.html"), js_api=api, width=POPUP_CSS_W, height=POPUP_CARD_H,
+            x=0, y=0, frameless=True, easy_drag=False, resizable=False, on_top=True, hidden=True, focus=False,
+            background_color="#1a1a1f")
+        self.popup_alerts = []  # [{"id", "until", ...card fields}]
+        self.popup_visible = False
+        self.popup_shown_once = False
+        self.popup_lock = threading.Lock()
         self.main.events.closing += self.on_main_closing
 
     # ----- state
@@ -1245,7 +1304,7 @@ class App:
         with self.lock:
             return {"twitch": dict(self.cfg["twitch"]), "kick": dict(self.cfg["kick"]), "twitch_auth": twitch,
                     "interval": self.cfg["interval"], "theme": self.cfg.get("theme", "system"),
-                    "alert_style": self.alert_style(),
+                    "alert_style": self.alert_style(), "popup": self.popup_mode(),
                     "startup": startup_enabled(), "notifications_blocked": win_notify.notifications_blocked()}
 
     def save_settings(self, s):
@@ -1261,6 +1320,8 @@ class App:
                 self.cfg["theme"] = s["theme"]
             if s.get("alert_style") in ALERT_STYLES:
                 self.cfg["alert_style"] = s["alert_style"]
+            if s.get("popup") in POPUP_MODES:
+                self.cfg["popup"] = s["popup"]
             save_config(self.cfg)
         error = None
         try:
@@ -1409,6 +1470,9 @@ class App:
         title = f"{st.get('display', name)} is live on {PLATFORM_LABEL[plat]}"
         msg = st.get("title", "").strip() or "Stream started"
         self.toast(title, [msg, st.get("game")], launch=url, actions=[("Watch", url)], tag=f"{plat}-{name}")
+        card = {"id": f"{plat}-{name}", "name": st.get("display", name), "platform": PLATFORM_LABEL[plat],
+                "plat": plat, "title": msg, "game": st.get("game") or "", "avatar": st.get("avatar") or "", "url": url}
+        threading.Thread(target=self.maybe_popup, args=(card,), daemon=True).start()
 
     def notify_already_live(self, entries):
         """One toast for streamers that were already live when first checked, instead of one each."""
@@ -1421,9 +1485,13 @@ class App:
         style = self.cfg.get("alert_style")
         return style if style in ALERT_STYLES else "standard"
 
-    def send_test_alert(self, delay=10, style=None):
-        """Test toast after `delay` s, so the user can switch to a game first. `style` lets Settings test
-        a style before saving it; None uses the saved one."""
+    def popup_mode(self):
+        mode = self.cfg.get("popup")
+        return mode if mode in POPUP_MODES else "auto"
+
+    def send_test_alert(self, delay=10, style=None, popup=None):
+        """Test toast (and pop-up, by the pop-up setting) after `delay` s, so the user can switch to a game
+        first. `style`/`popup` let Settings test choices before saving them; None uses the saved ones."""
         style = style if style in ALERT_STYLES else self.alert_style()
 
         def later():
@@ -1432,6 +1500,10 @@ class App:
             self.toast(f"Test alert ({style.capitalize()} style)",
                        ["This is how a \"went live\" alert looks.", "Streamer name and stream title appear here."],
                        tag="test", background=False, style=style)
+            self.maybe_popup({"id": "test", "name": "Test alert", "platform": "Stream Notifier", "plat": "test",
+                              "title": "This is how the in-game pop-up looks.",
+                              "game": "Click it to open the stream, or wait 8 seconds.", "avatar": "", "url": ""},
+                             mode=popup)
         threading.Thread(target=later, daemon=True).start()
 
     def toast(self, title, lines, launch=None, actions=(), tag=None, background=True, style=None):
@@ -1492,6 +1564,83 @@ class App:
 
     def open_notification_settings(self):
         os.startfile("ms-settings:notifications")
+
+    # ----- in-game pop-up
+    def maybe_popup(self, alert, mode=None):
+        mode = mode if mode in POPUP_MODES else self.popup_mode()
+        code = win_notify.notification_state_code()
+        wanted = popup_wanted(mode, code)
+        log(f"app: pop-up {alert['id']}: {'shown' if wanted else 'not shown'} "
+            f"(mode {mode}, Windows: {win_notify.notification_state(code)})")
+        if wanted:
+            self.show_popup(alert)
+
+    def show_popup(self, alert):
+        with self.popup_lock:
+            self.popup_alerts = [a for a in self.popup_alerts if a["id"] != alert["id"]]
+            # "at" changes the card's content, so the page restarts its countdown bar for a repeated alert
+            self.popup_alerts.append({**alert, "at": time.time(), "until": time.time() + POPUP_SECONDS})
+            self.popup_alerts = self.popup_alerts[-POPUP_MAX:]
+            first = not self.popup_visible
+            self.popup_visible = True
+        self.render_popup()
+        if first:
+            threading.Thread(target=self._popup_timer, daemon=True).start()
+
+    def render_popup(self):
+        with self.popup_lock:
+            alerts = [{k: v for k, v in a.items() if k != "until"} for a in self.popup_alerts]
+        if not alerts:
+            self.hide_popup()
+            return
+        self._eval(self.popup, f"window.setAlerts && setAlerts({json.dumps(alerts)}, {POPUP_SECONDS})")
+        x, y, w, h = popup_rect(*foreground_monitor(), len(alerts))  # before showing: the game is still in front
+        if not self.popup_shown_once:
+            self.prepare_popup()
+            self.popup.show()  # focus=False: pywebview shows it without activation
+            self.popup_shown_once = True
+        hwnd = find_hwnd(POPUP_TITLE)
+        if hwnd:
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+
+    def prepare_popup(self):
+        hwnd = find_hwnd(POPUP_TITLE)
+        if hwnd:
+            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
+                                  (style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) & ~WS_EX_APPWINDOW)
+            dwm_set(hwnd, 33, 2)  # rounded corners
+        return hwnd
+
+    def _popup_timer(self):
+        while self.popup_visible and not self.quitting:
+            time.sleep(0.25)
+            with self.popup_lock:
+                before = len(self.popup_alerts)
+                self.popup_alerts = [a for a in self.popup_alerts if a["until"] > time.time()]
+                changed = len(self.popup_alerts) != before
+            if changed:
+                self.render_popup()
+
+    def hide_popup(self):
+        with self.popup_lock:
+            self.popup_alerts = []
+            self.popup_visible = False
+        hwnd = find_hwnd(POPUP_TITLE)
+        if hwnd:
+            user32.ShowWindow(hwnd, 0)  # SW_HIDE
+
+    def popup_close(self, alert_id):
+        with self.popup_lock:
+            self.popup_alerts = [a for a in self.popup_alerts if a["id"] != alert_id]
+        self.render_popup()
+
+    def popup_open(self, alert_id):
+        with self.popup_lock:
+            url = next((a["url"] for a in self.popup_alerts if a["id"] == alert_id), "")
+        if url:
+            webbrowser.open(url)
+        self.popup_close(alert_id)
 
     # ----- tray
     def update_tray(self):
@@ -1661,7 +1810,7 @@ class App:
             self.tray.stop()
         except Exception:
             pass
-        for w in (self.flyout, self.main):
+        for w in (self.popup, self.flyout, self.main):
             try:
                 w.destroy()
             except Exception:
@@ -1673,6 +1822,7 @@ class App:
         threading.Thread(target=self.run_tray, daemon=True).start()
         self.eventsub.start()
         self.flyout.events.loaded += lambda: self.prepare_flyout()
+        self.popup.events.loaded += lambda: self.prepare_popup()
 
     def run(self):
         webview.start(self.on_start, gui="edgechromium", icon=ICON_ICO, private_mode=False,
