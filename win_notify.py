@@ -11,6 +11,7 @@ Everything that touches Windows is imported lazily, so toast_xml() and the tests
 import collections
 import ctypes
 import os
+import time
 from xml.sax.saxutils import escape, quoteattr
 
 APP_ID = "Ekesuro.StreamNotifier"  # AppUserModelID, shared by the process, both shortcuts and the toasts
@@ -60,11 +61,28 @@ def show_toast(xml, tag=None, on_failed=None, on_event=None):
             on_failed(code)
     toast.add_failed(failed)
     if on_event:
-        reasons = {0: "by the user", 1: "by the app", 2: "timed out (banner was shown)"}
+        sent = time.monotonic()
         toast.add_dismissed(lambda _s, args: on_event(
-            "dismissed " + reasons.get(int(getattr(args, "reason", -1)), str(getattr(args, "reason", "?")))))
+            describe_dismissal(getattr(args, "reason", None), time.monotonic() - sent)))
     _recent.append(toast)
     ToastNotificationManager.create_toast_notifier_with_id(APP_ID).show(toast)
+
+
+SUPPRESSED_WITHIN = 1.5  # s: a "timed out" this soon means Windows never showed the banner
+
+
+def describe_dismissal(reason, after):
+    """Log text for a toast's Dismissed event. reason: 0 user, 1 app, 2 timed out; after: seconds since sent."""
+    try:
+        reason = int(reason)
+    except (TypeError, ValueError):
+        return f"dismissed (reason {reason}) after {after:.1f} s"
+    if reason == 2:
+        if after < SUPPRESSED_WITHIN:
+            return f"banner SUPPRESSED by Windows (timed out after {after:.1f} s, moved to notification centre)"
+        return f"banner shown, timed out after {after:.1f} s"
+    return {0: f"dismissed by the user after {after:.1f} s", 1: f"hidden by the app after {after:.1f} s"}.get(
+        reason, f"dismissed (reason {reason}) after {after:.1f} s")
 
 
 def in_notification_center(tag):

@@ -102,6 +102,12 @@ class Diagnostics(unittest.TestCase):
         self.assertNotIn(f"{wn.APP_ID} MISMATCH", r)
         self.assertIn("startup shortcut (no ID) MISMATCH", r)
 
+    def test_dismissal_text(self):
+        self.assertIn("SUPPRESSED", wn.describe_dismissal(2, 0.2))
+        self.assertIn("banner shown", wn.describe_dismissal(2, 6.1))
+        self.assertIn("by the user", wn.describe_dismissal(0, 3))
+        self.assertIn("reason 9", wn.describe_dismissal(9, 1))
+
     def test_identity_report_missing(self):
         with mock.patch.object(wn, "process_app_id", return_value=""), \
                 mock.patch.object(wn, "registered_name", return_value=""):
