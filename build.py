@@ -33,6 +33,30 @@ make_icon(256).save("assets/icon.ico", sizes=[(16, 16), (24, 24), (32, 32), (48,
 import tempfile  # noqa: E402
 
 work = os.path.join(tempfile.gettempdir(), "StreamNotifier-build")
+os.makedirs(work, exist_ok=True)
+
+# Version shown in the exe's Properties -> Details tab
+from version import VERSION  # noqa: E402
+
+nums = tuple(int(n) for n in VERSION.split(".")) + (0,)
+version_file = os.path.join(work, "version_info.txt")
+with open(version_file, "w", encoding="utf-8") as f:
+    f.write(f"""VSVersionInfo(
+  ffi=FixedFileInfo(filevers={nums}, prodvers={nums}, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1,
+                    subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'Ekesuro'),
+      StringStruct('FileDescription', 'Stream Notifier'),
+      StringStruct('FileVersion', '{VERSION}'),
+      StringStruct('InternalName', 'StreamNotifier'),
+      StringStruct('OriginalFilename', 'StreamNotifier.exe'),
+      StringStruct('ProductName', 'Stream Notifier'),
+      StringStruct('ProductVersion', '{VERSION}')])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+""")
 
 subprocess.run([
     sys.executable, "-m", "PyInstaller",
@@ -41,9 +65,10 @@ subprocess.run([
     "--onefile", "--windowed",
     "--name", "StreamNotifier",
     "--icon", os.path.join(HERE, "assets", "icon.ico"),
+    "--version-file", version_file,
     "--add-data", f"{os.path.join(HERE, 'ui')}{os.pathsep}ui",
     "--collect-all", "webview",
     "stream_notifier.py",
 ], check=True)
 
-print("\nBuilt:", os.path.join(HERE, "dist", "StreamNotifier.exe"))
+print(f"\nBuilt {VERSION}:", os.path.join(HERE, "dist", "StreamNotifier.exe"))

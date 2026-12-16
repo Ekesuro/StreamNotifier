@@ -84,6 +84,8 @@ The result is `dist/StreamNotifier.exe`.
 
 GitHub Actions also builds the exe on a Windows runner for every push to `main`, every pull request and on demand (Actions → Build Windows EXE → Run workflow). Download it from the run's Artifacts section. When a release is published, the workflow attaches the exe and its SHA-256 checksum to it.
 
+To release: set the version in `version.py` (it goes into the exe's file properties, the tray menu and `log.txt`), merge, then publish a GitHub release whose tag matches it exactly (for example `1.2.0`). The build fails if the tag and `version.py` differ.
+
 ## Built with
 
 [pywebview](https://pywebview.flowrl.com/) · [pystray](https://github.com/moses-palmer/pystray) · [PyWinRT](https://github.com/pywinrt/pywinrt) · [winotify](https://github.com/versa-syahptr/winotify) · [websocket-client](https://github.com/websocket-client/websocket-client) · [Pillow](https://python-pillow.org/)
