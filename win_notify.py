@@ -99,15 +99,24 @@ _QUNS = {1: "no user signed in", 2: "busy (a full-screen app is in front)", 3: "
          7: "a Store app is in front"}
 
 
-def notification_state():
-    """What Windows reports about showing notifications right now (SHQueryUserNotificationState)."""
+QUNS_BUSY, QUNS_D3D_FULL_SCREEN, QUNS_PRESENTATION = 2, 3, 4
+
+
+def notification_state_code():
+    """SHQueryUserNotificationState value (see _QUNS), or None if it can't be read."""
     try:
         v = ctypes.c_int()
         if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(v)) == 0:
-            return _QUNS.get(v.value, f"state {v.value}")
+            return v.value
     except Exception:
         pass
-    return "unknown"
+    return None
+
+
+def notification_state(code=None):
+    """What Windows reports about showing notifications right now, in words."""
+    code = notification_state_code() if code is None else code
+    return "unknown" if code is None else _QUNS.get(code, f"state {code}")
 
 
 def process_app_id():

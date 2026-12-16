@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Alert</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  /* Sizes must match POPUP_CSS_W / POPUP_CARD_H / POPUP_GAP in stream_notifier.py */
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  #stack { display: flex; flex-direction: column; gap: 8px; }
+  .card {
+    position: relative; box-sizing: border-box; height: 92px; display: flex; align-items: center; gap: 12px;
+    padding: 12px 36px 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    cursor: pointer; overflow: hidden;
+  }
+  .card:hover { background: var(--surface-2); }
+  .avatar { width: 48px; height: 48px; border-radius: 50%; flex: none; object-fit: cover; background: var(--accent); }
+  .ph { display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 20px; }
+  .card.twitch .ph { background: var(--twitch); }
+  .card.kick .ph { background: var(--kick); }
+  .body { min-width: 0; flex: 1; }
+  .who { font-size: 14px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who .live { color: var(--live); font-weight: 700; font-size: 11px; letter-spacing: .04em; margin-left: 6px; }
+  .title { font-size: 12.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .game { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .close {
+    position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border: 0; border-radius: 6px;
+    background: none; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer;
+  }
+  .close:hover { background: var(--surface-3); color: var(--text); }
+  .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); width: 100%;
+         transform-origin: left; animation: shrink linear forwards; }
+  @keyframes shrink { to { transform: scaleX(0); } }
+</style>
+</head>
+<body>
+<div id="stack"></div>
+<script src="common.js"></script>
+<script>
+const shown = {};  // id -> card element, so a re-render keeps running timers
+
+window.setAlerts = (alerts, corner) => {
+  const stack = document.getElementById("stack");
+  const ids = new Set(alerts.map(a => a.id));
+  for (const id of Object.keys(shown)) if (!ids.has(id)) { shown[id].remove(); delete shown[id]; }
+  for (const a of alerts) {
+    let el = shown[a.id];
+    if (!el || el.dataset.sig !== JSON.stringify(a)) {
+      const fresh = document.createElement("div");
+      fresh.className = `card ${a.plat}`;
+      fresh.dataset.sig = JSON.stringify(a);
+      const avatar = a.avatar
+        ? `<img class="avatar" src="${esc(a.avatar)}" alt="">`
+        : `<div class="avatar ph">${esc((a.name || "?")[0].toUpperCase())}</div>`;
+      fresh.innerHTML = `${avatar}
+        <div class="body">
+          <div class="who">${esc(a.name)}<span class="live">LIVE</span> <span style="color:var(--muted);font-weight:400;font-size:12px">${esc(a.platform)}</span></div>
+          <div class="title">${esc(a.title)}</div>
+          <div class="game">${esc(a.game)}</div>
+        </div>
+        <button class="close" title="Close">&times;</button>
+        <div class="bar" style="animation-duration:${a.seconds}s"></div>`;
+      fresh.onclick = () => window.pywebview.api.popup_open(a.id);
+      fresh.querySelector(".close").onclick = e => { e.stopPropagation(); window.pywebview.api.popup_close(a.id); };
+      if (el) el.replaceWith(fresh);
+      el = shown[a.id] = fresh;
+    }
+    stack.appendChild(el);  // keeps the order Python sends: oldest on top
+  }
+};
+
+onApiReady(() => window.pywebview.api.ready("popup"));
+</script>
+</body>
+</html>

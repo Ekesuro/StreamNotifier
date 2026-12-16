@@ -298,9 +298,33 @@
       <li><b>Important</b>: always breaks through Do Not Disturb, without the priority list. Over full-screen apps and games Windows
         hides the content and shows only "New important notification" until you click <b>View notification</b>. That is a Windows 11 privacy rule and can't be changed.</li>
     </ul>
+    <label class="field">In-game pop-up</label>
+    <div class="seg" id="popupSeg">
+      <button data-v="auto">When Windows hides alerts</button>
+      <button data-v="always">Always</button>
+      <button data-v="off">Off</button>
+    </div>
+    <div class="row" style="gap:12px; flex-wrap:wrap; margin-top:10px">
+      <label class="hint" style="margin:0">Corner
+        <select class="input" id="popupCorner" style="width:150px; margin-left:6px">
+          <option value="top-right">Top right</option>
+          <option value="top-left">Top left</option>
+          <option value="bottom-right">Bottom right</option>
+          <option value="bottom-left">Bottom left</option>
+        </select></label>
+      <label class="hint" style="margin:0">Show for
+        <select class="input" id="popupSeconds" style="width:120px; margin-left:6px">
+          <option value="5">5 seconds</option>
+          <option value="8">8 seconds</option>
+          <option value="12">12 seconds</option>
+        </select></label>
+    </div>
+    <p class="hint" style="margin:8px 0">Stream Notifier's own alert, in the chosen corner of the game's screen, without taking focus from the game.
+      Click it to open the stream. "When Windows hides alerts" shows it while a full-screen app or game is in front.
+      It can't appear over games in exclusive full screen; use borderless mode for those.</p>
     <div class="row" style="gap:8px; flex-wrap:wrap">
       <button class="btn" id="openNotifSettings">Open Windows notification settings</button>
-      <button class="btn" id="testAlert" title="Uses the style selected above. Gives you time to switch to a game first">Send test alert in 10 s</button>
+      <button class="btn" id="testAlert" title="Uses the choices above. Gives you time to switch to a game first">Send test alert in 10 s</button>
     </div>
     <div class="error" id="notifBlocked" style="min-height:0"></div>
 
@@ -886,6 +910,9 @@ window.openSettings = async (firstRun) => {
   $("#startup").checked = s.startup;
   $("#notifBlocked").textContent = s.notifications_blocked || "";
   seg($("#alertStyleSeg"), s.alert_style || "standard");
+  seg($("#popupSeg"), s.popup || "auto");
+  $("#popupCorner").value = s.popup_corner || "top-right";
+  $("#popupSeconds").value = String(s.popup_seconds || 8);
   $("#twitchId").value = s.twitch.client_id; $("#twitchSecret").value = s.twitch.client_secret;
   $("#kickId").value = s.kick.client_id; $("#kickSecret").value = s.kick.client_secret;
   $("#settingsError").textContent = "";
@@ -938,11 +965,13 @@ document.querySelectorAll("#settingsModal [data-close]").forEach(b => b.addEvent
   if (themeBeforeSettings) applyTheme(themeBeforeSettings);
 }));
 $("#openNotifSettings").onclick = () => api().open_notification_settings();
-$("#testAlert").onclick = () => { api().send_test_alert(10, segValue($("#alertStyleSeg"))); toast("Test alert in 10 seconds"); };
+$("#testAlert").onclick = () => { api().send_test_alert(10, segValue($("#alertStyleSeg")), segValue($("#popupSeg")),
+                                                     $("#popupCorner").value, Number($("#popupSeconds").value)); toast("Test alert in 10 seconds"); };
 document.querySelectorAll("[data-dev]").forEach(a => a.onclick = () => api().open_dev_console(a.dataset.dev));
 $("#settingsSave").onclick = async () => {
   const r = await api().save_settings({
-    theme: segValue($("#themeSeg")), alert_style: segValue($("#alertStyleSeg")), interval: Number($("#interval").value), startup: $("#startup").checked,
+    theme: segValue($("#themeSeg")), alert_style: segValue($("#alertStyleSeg")), popup: segValue($("#popupSeg")),
+    popup_corner: $("#popupCorner").value, popup_seconds: Number($("#popupSeconds").value), interval: Number($("#interval").value), startup: $("#startup").checked,
     twitch: { client_id: $("#twitchId").value, client_secret: $("#twitchSecret").value },
     kick: { client_id: $("#kickId").value, client_secret: $("#kickSecret").value },
   });
