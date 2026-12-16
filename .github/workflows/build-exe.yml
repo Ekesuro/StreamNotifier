@@ -38,8 +38,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Check release tag matches version.py
+        if: github.event_name == 'release'
+        shell: pwsh
+        run: |
+          $version = python -c "from version import VERSION; print(VERSION)"
+          $tag = "${{ github.event.release.tag_name }}"
+          if ($tag -ne $version) { throw "Release tag $tag does not match version.py ($version)" }
+          "Release $tag matches version.py"
+
       - name: Check syntax
-        run: python -m compileall -q stream_notifier.py kick_import.py win_notify.py build.py
+        run: python -m compileall -q stream_notifier.py kick_import.py win_notify.py build.py version.py
 
       - name: Run tests
         run: python -m unittest discover -v tests

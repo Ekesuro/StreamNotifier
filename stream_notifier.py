@@ -32,6 +32,7 @@ from PIL import Image, ImageDraw
 
 import kick_import
 import win_notify
+from version import VERSION
 
 APP = "Stream Notifier"
 FLYOUT_TITLE = "Stream Notifier - Quick view"
@@ -1006,7 +1007,7 @@ class App:
         threading.Thread(target=sync_shortcuts, daemon=True).start()
         self.cfg = load_config()
         save_config(self.cfg)
-        log(f"app: started (pid {os.getpid()}, {'exe' if FROZEN else 'source'}), "
+        log(f"app: started {VERSION} (pid {os.getpid()}, {'exe' if FROZEN else 'source'}), "
             f"twitch signed in: {bool(self.cfg['twitch_login'].get('access_token'))}, "
             f"refresh {fingerprint(self.cfg['twitch_login'].get('refresh_token'))}")
         self.lock = threading.RLock()
@@ -1702,6 +1703,7 @@ class App:
                 pystray.MenuItem("Important", lambda: self.send_test_alert(10, "important")),
             )),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem(f"Version {VERSION}", None, enabled=False),
             pystray.MenuItem("Quit", lambda: self.quit()),
         ))
         self.update_tray()
