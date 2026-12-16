@@ -72,6 +72,62 @@ def card(i):
     return {"id": f"twitch-s{i}", "name": f"S{i}", "url": f"https://twitch.tv/s{i}"}
 
 
+class Corners(unittest.TestCase):
+    AREA = Rect(1920, 0, 4480, 1400)
+
+    def test_each_corner(self):
+        m, w, h = sn.POPUP_MARGIN, sn.POPUP_CSS_W, sn.POPUP_CARD_H
+        expect = {"top-right": (4480 - w - m, m), "top-left": (1920 + m, m),
+                  "bottom-right": (4480 - w - m, 1400 - h - m), "bottom-left": (1920 + m, 1400 - h - m)}
+        for corner, xy in expect.items():
+            self.assertEqual(sn.popup_rect(self.AREA, 1.0, 1, corner)[:2], xy, corner)
+
+    def test_bottom_stack_grows_up(self):
+        _, y, _, h = sn.popup_rect(self.AREA, 1.0, 2, "bottom-left")
+        self.assertEqual(y + h, 1400 - sn.POPUP_MARGIN)
+
+    def test_saved_values_and_fallbacks(self):
+        app = make_app()
+        self.assertEqual((app.popup_corner(), app.popup_seconds()), ("top-right", 8))
+        app.cfg = {"popup_corner": "bottom-left", "popup_seconds": 12}
+        self.assertEqual((app.popup_corner(), app.popup_seconds()), ("bottom-left", 12))
+        app.cfg = {"popup_corner": "middle", "popup_seconds": 30}
+        self.assertEqual((app.popup_corner(), app.popup_seconds()), ("top-right", 8))
+
+    def test_alert_gets_saved_corner_and_duration_unless_given(self):
+        app = make_app()
+        app.cfg = {"popup_corner": "top-left", "popup_seconds": 5}
+        with mock.patch.object(app, "render_popup"), mock.patch.object(sn.threading, "Thread"):
+            app.show_popup(card(1))
+            app.show_popup({**card(2), "corner": "bottom-right", "seconds": 12})  # Settings test
+        a, b = app.popup_alerts
+        self.assertEqual((a["corner"], a["seconds"]), ("top-left", 5))
+        self.assertEqual((b["corner"], b["seconds"]), ("bottom-right", 12))
+        self.assertAlmostEqual(b["until"] - b["at"], 12, places=2)
+
+    def test_settings_test_alert_passes_choices(self):
+        app = make_app()
+        with mock.patch.object(app, "toast"), mock.patch.object(app, "maybe_popup") as mp, \
+                mock.patch.object(sn.time, "sleep"), mock.patch.object(sn, "log"), \
+                mock.patch.object(sn.threading, "Thread", side_effect=lambda target, daemon: mock.MagicMock(
+                    start=target)):
+            app.send_test_alert(10, "standard", "always", "bottom-left", 5)
+        alert = mp.call_args.args[0]
+        self.assertEqual((alert["corner"], alert["seconds"]), ("bottom-left", 5))
+        self.assertEqual(mp.call_args.kwargs["mode"], "always")
+
+    def test_save_settings(self):
+        app = make_app()
+        app.cfg = {"twitch": {}, "kick": {}, "interval": 60}
+        app.lock = threading.RLock()
+        with mock.patch.object(sn, "save_config"), mock.patch.object(sn, "startup_enabled", return_value=False), \
+                mock.patch.object(app, "push_state", create=True), mock.patch.object(app, "wake", create=True):
+            app.save_settings({"popup_corner": "bottom-right", "popup_seconds": 12})
+            self.assertEqual((app.cfg["popup_corner"], app.cfg["popup_seconds"]), ("bottom-right", 12))
+            app.save_settings({"popup_corner": "nowhere", "popup_seconds": "abc"})
+            self.assertEqual((app.cfg["popup_corner"], app.cfg["popup_seconds"]), ("bottom-right", 12))
+
+
 class Stack(unittest.TestCase):
     def setUp(self):
         self.app = make_app()

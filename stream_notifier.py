@@ -49,7 +49,8 @@ START_MENU_LNK = os.path.join(START_MENU_DIR, "Stream Notifier.lnk")  # makes Wi
 UA = "StreamNotifier/2.0 (personal desktop app)"
 ALERT_STYLES = ("standard", "important")
 POPUP_MODES = ("auto", "always", "off")  # auto: only when Windows would hide the toast banner
-POPUP_SECONDS = 8
+POPUP_SECONDS = (5, 8, 12)  # choices; default 8
+POPUP_CORNERS = ("top-right", "top-left", "bottom-right", "bottom-left")
 POPUP_MAX = 3            # alerts shown at once; older ones drop off
 POPUP_CSS_W, POPUP_CARD_H, POPUP_GAP, POPUP_MARGIN = 360, 92, 8, 16
 PLATFORM_LABEL = {"twitch": "Twitch", "kick": "Kick"}
@@ -102,6 +103,8 @@ def load_config():
         # "important": urgent toasts, always break through, but full screen shows only "View notification"
         "alert_style": "standard",
         "popup": "auto",  # own in-game pop-up: auto / always / off
+        "popup_corner": "top-right",
+        "popup_seconds": 8,
         "flyout": {"pos": None, "pinned": False},  # quick view: saved top-left [x, y] in screen pixels
         "streamers": [],  # new users start empty and add their own
     }
@@ -726,12 +729,16 @@ def monitor_work_area(x, y):
 
 
 def foreground_monitor():
-    """(monitor rect, scale) of the monitor the foreground window (e.g. the game) is on. Full monitor area,
-    not the work area: a full-screen game covers the taskbar too."""
-    hmon = user32.MonitorFromWindow(user32.GetForegroundWindow(), 2)  # MONITOR_DEFAULTTONEAREST
+    """(area, scale) of the monitor the foreground window (e.g. the game) is on. The whole monitor when that
+    window covers it (a full-screen game hides the taskbar), else the work area, so a bottom corner stays
+    above the taskbar."""
+    fg = user32.GetForegroundWindow()
+    hmon = user32.MonitorFromWindow(fg, 2)  # MONITOR_DEFAULTTONEAREST
     mi = MONITORINFO()
     mi.cbSize = ctypes.sizeof(mi)
     user32.GetMonitorInfoW(hmon, ctypes.byref(mi))
+    r, m = window_rect(fg), mi.rcMonitor
+    covers = r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
     scale = 1.0
     try:
         dx, dy = wt.UINT(), wt.UINT()
@@ -739,15 +746,17 @@ def foreground_monitor():
             scale = dx.value / 96 or 1.0
     except Exception:
         pass
-    return mi.rcMonitor, scale
+    return (mi.rcMonitor if covers else mi.rcWork), scale
 
 
-def popup_rect(monitor, scale, count):
-    """Top-right corner of the monitor: (x, y, w, h) in pixels for `count` stacked alert cards."""
+def popup_rect(area, scale, count, corner="top-right"):
+    """(x, y, w, h) in pixels for `count` stacked alert cards in a corner of the area."""
     w = int(POPUP_CSS_W * scale)
     h = int((count * POPUP_CARD_H + max(0, count - 1) * POPUP_GAP) * scale)
     m = int(POPUP_MARGIN * scale)
-    return monitor.right - w - m, monitor.top + m, w, h
+    x = area.left + m if corner.endswith("left") else area.right - w - m
+    y = area.bottom - h - m if corner.startswith("bottom") else area.top + m
+    return x, y, w, h
 
 
 def popup_wanted(mode, state_code):
@@ -909,8 +918,8 @@ class JsApi:
     def open_notification_settings(self):
         self._app.open_notification_settings()
 
-    def send_test_alert(self, delay=10, style=None, popup=None):
-        self._app.send_test_alert(delay, style, popup)
+    def send_test_alert(self, delay=10, style=None, popup=None, corner=None, seconds=None):
+        self._app.send_test_alert(delay, style, popup, corner, seconds)
 
     def refresh(self):
         self._app.wake.set()
@@ -1305,6 +1314,7 @@ class App:
             return {"twitch": dict(self.cfg["twitch"]), "kick": dict(self.cfg["kick"]), "twitch_auth": twitch,
                     "interval": self.cfg["interval"], "theme": self.cfg.get("theme", "system"),
                     "alert_style": self.alert_style(), "popup": self.popup_mode(),
+                    "popup_corner": self.popup_corner(), "popup_seconds": self.popup_seconds(),
                     "startup": startup_enabled(), "notifications_blocked": win_notify.notifications_blocked()}
 
     def save_settings(self, s):
@@ -1322,6 +1332,13 @@ class App:
                 self.cfg["alert_style"] = s["alert_style"]
             if s.get("popup") in POPUP_MODES:
                 self.cfg["popup"] = s["popup"]
+            if s.get("popup_corner") in POPUP_CORNERS:
+                self.cfg["popup_corner"] = s["popup_corner"]
+            try:
+                if int(s.get("popup_seconds")) in POPUP_SECONDS:
+                    self.cfg["popup_seconds"] = int(s["popup_seconds"])
+            except (TypeError, ValueError):
+                pass
             save_config(self.cfg)
         error = None
         try:
@@ -1489,10 +1506,26 @@ class App:
         mode = self.cfg.get("popup")
         return mode if mode in POPUP_MODES else "auto"
 
-    def send_test_alert(self, delay=10, style=None, popup=None):
+    def popup_corner(self):
+        corner = self.cfg.get("popup_corner")
+        return corner if corner in POPUP_CORNERS else "top-right"
+
+    def popup_seconds(self):
+        try:
+            seconds = int(self.cfg.get("popup_seconds", 8))
+        except (TypeError, ValueError):
+            seconds = 8
+        return seconds if seconds in POPUP_SECONDS else 8
+
+    def send_test_alert(self, delay=10, style=None, popup=None, corner=None, seconds=None):
         """Test toast (and pop-up, by the pop-up setting) after `delay` s, so the user can switch to a game
-        first. `style`/`popup` let Settings test choices before saving them; None uses the saved ones."""
+        first. The other arguments let Settings test choices before saving them; None uses the saved ones."""
         style = style if style in ALERT_STYLES else self.alert_style()
+        corner = corner if corner in POPUP_CORNERS else self.popup_corner()
+        try:
+            seconds = int(seconds) if int(seconds) in POPUP_SECONDS else self.popup_seconds()
+        except (TypeError, ValueError):
+            seconds = self.popup_seconds()
 
         def later():
             time.sleep(max(0, min(int(delay), 60)))
@@ -1502,7 +1535,8 @@ class App:
                        tag="test", background=False, style=style)
             self.maybe_popup({"id": "test", "name": "Test alert", "platform": "Stream Notifier", "plat": "test",
                               "title": "This is how the in-game pop-up looks.",
-                              "game": "Click it to open the stream, or wait 8 seconds.", "avatar": "", "url": ""},
+                              "game": f"Click to close, or wait {seconds} seconds.", "avatar": "", "url": "",
+                              "corner": corner, "seconds": seconds},
                              mode=popup)
         threading.Thread(target=later, daemon=True).start()
 
@@ -1579,7 +1613,8 @@ class App:
         with self.popup_lock:
             self.popup_alerts = [a for a in self.popup_alerts if a["id"] != alert["id"]]
             # "at" changes the card's content, so the page restarts its countdown bar for a repeated alert
-            self.popup_alerts.append({**alert, "at": time.time(), "until": time.time() + POPUP_SECONDS})
+            alert = {"corner": self.popup_corner(), "seconds": self.popup_seconds(), **alert}
+            self.popup_alerts.append({**alert, "at": time.time(), "until": time.time() + alert["seconds"]})
             self.popup_alerts = self.popup_alerts[-POPUP_MAX:]
             first = not self.popup_visible
             self.popup_visible = True
@@ -1593,8 +1628,10 @@ class App:
         if not alerts:
             self.hide_popup()
             return
-        self._eval(self.popup, f"window.setAlerts && setAlerts({json.dumps(alerts)}, {POPUP_SECONDS})")
-        x, y, w, h = popup_rect(*foreground_monitor(), len(alerts))  # before showing: the game is still in front
+        corner = alerts[-1]["corner"]  # the newest alert's: a Settings test can try a corner before saving
+        self._eval(self.popup, f"window.setAlerts && setAlerts({json.dumps(alerts)}, {json.dumps(corner)})")
+        # measured before showing, while the game is still the foreground window
+        x, y, w, h = popup_rect(*foreground_monitor(), len(alerts), corner)
         if not self.popup_shown_once:
             self.prepare_popup()
             self.popup.show()  # focus=False: pywebview shows it without activation

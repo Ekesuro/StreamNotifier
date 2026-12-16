@@ -55,8 +55,9 @@ screen. **Settings → Alerts during games → Alert style**:
 - **Important**: always breaks through Do Not Disturb, but over full-screen apps Windows only shows
   "New important notification" with a **View notification** button (a Windows 11 privacy rule).
 
-- **In-game pop-up** (default: *When Windows hides alerts*): Stream Notifier's own alert, top right on the
-  game's screen for 8 seconds, without taking focus from the game. Click it to open the stream. It can't
+- **In-game pop-up** (default: *When Windows hides alerts*): Stream Notifier's own alert in a corner of the
+  game's screen (top right by default; any corner) for 5, 8 or 12 seconds, without taking focus from the game.
+  Click it to open the stream. It can't
   appear over games in exclusive full screen; use borderless mode for those.
 
 **Send test alert in 10 s** gives you time to switch to a game and check. The app adds a Start menu shortcut

@@ -39,7 +39,7 @@
 <script>
 const shown = {};  // id -> card element, so a re-render keeps running timers
 
-window.setAlerts = (alerts, seconds) => {
+window.setAlerts = (alerts, corner) => {
   const stack = document.getElementById("stack");
   const ids = new Set(alerts.map(a => a.id));
   for (const id of Object.keys(shown)) if (!ids.has(id)) { shown[id].remove(); delete shown[id]; }
@@ -59,7 +59,7 @@ window.setAlerts = (alerts, seconds) => {
           <div class="game">${esc(a.game)}</div>
         </div>
         <button class="close" title="Close">&times;</button>
-        <div class="bar" style="animation-duration:${seconds}s"></div>`;
+        <div class="bar" style="animation-duration:${a.seconds}s"></div>`;
       fresh.onclick = () => window.pywebview.api.popup_open(a.id);
       fresh.querySelector(".close").onclick = e => { e.stopPropagation(); window.pywebview.api.popup_close(a.id); };
       if (el) el.replaceWith(fresh);
